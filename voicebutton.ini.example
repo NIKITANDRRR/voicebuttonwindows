@@ -15,7 +15,11 @@
 [audio]
 # mic =                  ; empty = system default input (works on any PC);
                          ; or substring of the device name, e.g. mic = Jabra
-                         ; (selectable from the tray "Microphone" menu too)
+                         ; (selectable from the tray "Microphone" menu too).
+                         ; If the named mic is ever missing (unplugged USB /
+                         ; disconnected Bluetooth), the app automatically
+                         ; falls back to the system default input and picks
+                         ; the named one up again when it returns.
 
 [hotkeys]
 # ptt = f9               ; hold to record

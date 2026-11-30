@@ -566,16 +566,13 @@ def main():
     else:
         cpu_nag = False
 
-    # Resolve mic device: None = system default (works on ANY machine),
-    # str = substring match (ini), int = exact index. No match -> default.
-    mic_dev, mic_name = resolve_mic(MIC_DEVICE)
-    if MIC_DEVICE:
-        if mic_dev is None:
-            log.warning(f"Mic '{MIC_DEVICE}' not found — using system default input")
-        else:
-            log.info(f"Mic matched: #{mic_dev} {mic_name}")
-    else:
-        log.info(f"Mic: system default input #{sd.default.device[0]}")
+    # Mic: resolved DYNAMICALLY, before every recording — preferred device
+    # (ini [audio] mic, substring) if present, else the system default input.
+    # Works on ANY machine: no hardcoded device list, a missing preferred mic
+    # degrades to the default instead of breaking, replugging is picked up,
+    # and a machine with no mic at all keeps the app alive with a tray hint.
+    mic_state = {"dev": None, "name": "System default", "ok": False, "is_default": True}
+    stream_ref = {"stream": None}
 
     # ── State ───────────────────────────────────────────────
     recording = {"active": False, "frames": [], "lock": threading.Lock()}
@@ -629,6 +626,81 @@ def main():
                 pass
 
         threading.Thread(target=_b, daemon=True).start()
+
+    def ensure_stream():
+        """(Re)open the input stream on the best mic available RIGHT NOW.
+
+        Called at startup and before each recording start. If the preferred
+        mic (ini [audio] mic) is gone — unplugged USB, disconnected
+        Bluetooth — falls back to the system default input; when it comes
+        back, it is picked up again. If NO input device opens at all, the
+        app stays alive and the tray tooltip says so. Never raises.
+        Returns True if a working stream exists.
+        """
+        want, want_name = resolve_mic(MIC_DEVICE)
+        # physical device the stream should be bound to right now:
+        # the preferred one, or the CURRENT system default (it may have
+        # been changed in Windows while the app is running)
+        try:
+            eff = want if want is not None else sd.default.device[0]
+        except Exception:
+            eff = None
+        cur = stream_ref["stream"]
+        if (cur is not None and mic_state["ok"] and mic_state["dev"] == eff
+                and getattr(cur, "active", True)):
+            return True
+
+        # swap (or first open): preferred device first, then system default
+        candidates = [want, None] if want is not None else [None]
+        last_err = None
+        for dev in candidates:
+            try:
+                s = sd.InputStream(
+                    samplerate=SAMPLE_RATE,
+                    channels=1,
+                    dtype="float32",
+                    callback=audio_callback,
+                    blocksize=int(SAMPLE_RATE * 0.1),
+                    device=dev,
+                )
+                s.start()
+            except Exception as e:
+                last_err = e
+                continue
+            # success: replace the old stream
+            if cur is not None:
+                try:
+                    cur.stop()
+                    cur.close()
+                except Exception:
+                    pass
+            stream_ref["stream"] = s
+            mic_state["ok"] = True
+            if dev is None:
+                mic_state["is_default"] = True
+                try:
+                    mic_state["dev"] = sd.default.device[0]
+                    mic_state["name"] = sd.query_devices(mic_state["dev"])["name"]
+                except Exception:
+                    mic_state["dev"] = None
+                    mic_state["name"] = "System default"
+            else:
+                mic_state["is_default"] = False
+                mic_state["dev"] = dev
+                mic_state["name"] = want_name
+            if MIC_DEVICE and want is None:
+                log.warning(f"Mic '{MIC_DEVICE}' not found — using system default input")
+            elif mic_state["is_default"]:
+                log.info(f"Mic: system default input #{mic_state['dev']} ({mic_state['name']})")
+            else:
+                log.info(f"Mic matched: #{mic_state['dev']} {mic_state['name']}")
+            return True
+
+        # nothing opened — keep the app alive, tell the user via the tray
+        mic_state["ok"] = False
+        log.error(f"No working microphone found: {last_err}")
+        set_tray(False, "No microphone found")
+        return False
 
     def start_recording():
         recording["active"] = True
@@ -741,6 +813,8 @@ def main():
 
         # Normal push-to-talk start
         if state["mode"] == "idle":
+            if not ensure_stream():
+                return  # no mic at all — tray already says so
             start_recording()
             state["mode"] = "ptt"
 
@@ -758,6 +832,8 @@ def main():
             state["mode"] = "idle"
         else:
             if state["mode"] == "idle":
+                if not ensure_stream():
+                    return
                 start_recording()
             state["mode"] = "continuous"
             log.info("Continuous mode activated.")
@@ -823,15 +899,9 @@ def main():
         threading.Thread(target=_run_overlay, daemon=True).start()
 
     # ── Start audio stream ──────────────────────────────────
-    stream = sd.InputStream(
-        samplerate=SAMPLE_RATE,
-        channels=1,
-        dtype="float32",
-        callback=audio_callback,
-        blocksize=int(SAMPLE_RATE * 0.1),
-        device=mic_dev,
-    )
-    stream.start()
+    # Opens the best mic available right now; re-checked before every
+    # recording (see ensure_stream). Failure here does NOT kill the app.
+    ensure_stream()
 
     # Bind hotkeys
     keyboard.on_press_key(HOTKEY, on_press, suppress=False)
@@ -849,8 +919,10 @@ def main():
     def on_exit(icon, item):
         log.info("Exiting...")
         try:
-            stream.stop()
-            stream.close()
+            s = stream_ref["stream"]
+            if s is not None:
+                s.stop()
+                s.close()
         except Exception:
             pass
         keyboard.unhook_all()
@@ -929,8 +1001,8 @@ def main():
 
     def build_mic_menu():
         """Items for the Microphone submenu: current device + pick from the list."""
-        items = [pystray.MenuItem(f"Current: {mic_name}", None, enabled=False)]
-        if mic_dev is None:
+        items = [pystray.MenuItem(f"Current: {mic_state['name']}", None, enabled=False)]
+        if mic_state["is_default"]:
             items.append(pystray.MenuItem("System default (current)", None, enabled=False))
         else:
             items.append(pystray.MenuItem("System default", _make_ini_switch("audio", "mic", "")))
@@ -943,7 +1015,8 @@ def main():
             if d["max_input_channels"] <= 0:
                 continue
             name = d["name"]
-            if i == mic_dev:
+            # mark by NAME: device indices shift when mics are unplugged
+            if name == mic_state["name"] and not mic_state["is_default"]:
                 items.append(pystray.MenuItem(name[:48] + "  (current)", None, enabled=False))
             else:
                 items.append(pystray.MenuItem(name[:48], _make_ini_switch("audio", "mic", name)))

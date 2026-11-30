@@ -90,7 +90,7 @@ and uncomment what you need — the ini wins over code defaults.
 | `MODEL_SIZE` | `"medium"` | Whisper model: tiny/base/small/medium/large-v2/large-v3 |
 | `DEVICE` | `"auto"` | `auto` (detect GPU), `"cuda"` or `"cpu"` |
 | `COMPUTE_TYPE` | `"auto"` | `auto` = int8_float16 on GPU (3.4x faster) / int8 on CPU |
-| `MIC_DEVICE` | `None` | System default input (any PC); or name substring, e.g. `Jabra` — also pickable in the tray "Microphone" menu |
+| `MIC_DEVICE` | `None` | System default input (any PC); or name substring, e.g. `Jabra` — pickable in the tray "Microphone" menu. If the named mic goes missing (unplugged/disconnected), the app automatically falls back to the system default and picks it up again when it returns |
 | `LANGUAGE` | `"ru"` | `"ru"` = force Russian, `"auto"` = detect |
 | `HOTKEY` | `"f9"` | Push-to-talk key (hold) |
 | `CONTINUOUS_HOTKEY` | `"f10"` | Continuous mode toggle |
