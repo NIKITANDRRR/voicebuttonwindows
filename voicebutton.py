@@ -894,6 +894,20 @@ def main():
             _make_ini_switch("model", "size", size)(icon, item)
         return _switch
 
+    def _toggle_beeps(icon, item):
+        """Checkbox: instantly mute/unmute record beeps; persists to ini (no restart)."""
+        global SOUND_FEEDBACK
+        SOUND_FEEDBACK = not SOUND_FEEDBACK
+        log.info(f"Sound feedback toggled: {'ON' if SOUND_FEEDBACK else 'OFF'}")
+        try:
+            _save_ini_setting("feedback", "sound", "true" if SOUND_FEEDBACK else "false")
+        except Exception as e:
+            log.error(f"Config save failed: {e}")
+        try:
+            icon.menu = build_menu()
+        except Exception:
+            pass
+
     def build_model_menu():
         """Items for the Model submenu: GPU advice + model picker."""
         rec, reason = recommend_model()
@@ -952,6 +966,10 @@ def main():
         items += [
             pystray.MenuItem("Model", pystray.Menu(*build_model_menu())),
             pystray.MenuItem("Microphone", pystray.Menu(*build_mic_menu())),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Beeps (start/stop)", _toggle_beeps,
+                             checked=lambda item: SOUND_FEEDBACK),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem(f"Cache: {cache_display}", None, enabled=False),
             pystray.MenuItem(f"Log: {LOG_FILE}", None, enabled=False),
             pystray.Menu.SEPARATOR,

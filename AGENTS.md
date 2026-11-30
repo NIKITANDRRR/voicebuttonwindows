@@ -15,7 +15,7 @@ Flow: keyboard hook → sd.InputStream capture → faster-whisper transcribe (wi
 - **Hotkey: F9** — Right Shift caused Windows Sticky Keys popup; Right Alt = AltGr on RU (not detectable); Scroll Lock = OS-handled; F9 is unused and clean
 - **F10 = continuous mode** — dedicated key (was double-click F9 with a 0.35s wait on EVERY dictation; now release transcribes immediately)
 - **F8 = paste from history** — last 10 dictations kept in memory; each further F8 press goes one step back, new dictation resets position. Tray "History" submenu lists them too. Covers the "focus moved, text landed nowhere" case
-- **Mic level overlay + beeps** — tkinter topmost bar (bottom-right) fed by RMS in the portaudio callback; green = voice, red = clipping. winsound beep 880 Hz on record start, 440 Hz on stop. Both off-able via ini [feedback]
+- **Mic level overlay + beeps** — tkinter topmost bar (bottom-right) fed by RMS in the portaudio callback; green = voice, red = clipping. winsound beep 880 Hz on record start, 440 Hz on stop. Muteable instantly via tray checkbox "Beeps (start/stop)" (also persists to ini [feedback] sound; no restart needed)
 - **Model picker in tray (GPU-aware advice)** — "Model" submenu: recommend_model() maps VRAM (nvidia-smi) → tiny/base/small/medium/large-v3, marks ★; models over available VRAM disabled. Choosing saves size to voicebutton.ini (comments preserved) and restarts the app (spawn + exit; no hook race — new instance binds hotkeys only after model load)
 - **Per-machine config: voicebutton.ini** — optional INI next to script/exe overrides code defaults (gitignored; see voicebutton.ini.example). Keeps repo and installed copies from diverging: work laptop = small/cpu, home PC = medium/cuda, same code
 - **Domain vocabulary** — VOCABULARY terms (Метраникс, ТФВС, САКВ...) appended to initial_prompt; fixes "Metronics"-type errors. Overridable via ini `terms`
@@ -58,7 +58,7 @@ Output: `dist/voicebutton.exe`
 | CONTINUOUS_HOTKEY | f10 | continuous mode toggle |
 | HISTORY_KEY | f8 | paste from history (repeated presses go further back) |
 | HISTORY_SIZE | 10 | dictations kept in memory |
-| SOUND_FEEDBACK | True | beep on record start (880 Hz) / stop (440 Hz) |
+| SOUND_FEEDBACK | True | beep on record start (880 Hz) / stop (440 Hz); tray checkbox toggles it live |
 | OVERLAY_ENABLED | True | mic level bar bottom-right while recording |
 | INITIAL_PROMPT | "Привет, как..." | Russian text hint for punctuation |
 | VOCABULARY | ["Метраникс", ...] | domain terms appended to initial_prompt |
