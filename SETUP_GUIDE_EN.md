@@ -12,6 +12,14 @@ VoiceButton types what you say. Hold **F9**, speak, release **F9** — the text 
 
 With an NVIDIA graphics card recognition is fast. Without one the app still runs, just slower.
 
+## Why recognition is so fast
+
+Two decisions inside the program are responsible for the speed. Nothing to configure — both are always on.
+
+**A compressed model (int8_float16).** The Whisper model can be stored "full-size" or compressed. The compressed variant takes less GPU memory and runs roughly 3x faster, with no loss of text quality — in measurements the transcripts came out the same or slightly more accurate. Numbers from a benchmark on mid-range hardware and model (GTX 1660 SUPER, medium model): an 18-second phrase is recognized in ~1.7 seconds — before compression it took ~5.5 seconds.
+
+**Warmup at startup.** The very first request to a model is always slow, so at startup the app runs one second of silence through it once. Your first real dictation runs at full speed from the start.
+
 ---
 
 ## What you need
