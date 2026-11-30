@@ -24,7 +24,7 @@ Flow: keyboard hook → sd.InputStream capture → faster-whisper transcribe (wi
 - **Russian forced by default** — LANGUAGE="ru"; "auto" caused English background audio (YouTube) to leak into dictation
 - **Russian punctuation** — initial_prompt with sample punctuated Russian text makes Whisper add commas/periods in dictation
 - **Cursor-position paste via Ctrl+V** — uses keyboard library (not pyautogui) for key simulation. Clipboard saved before paste, restored 300ms after
-- **Mic: Jabra Speak 710** — Realtek default records silence. MIC_DEVICE config supports substring match
+- **Mic: dynamic resolution, any machine** — default = system input (works on every PC); ini [audio] mic (substring) is optional. ensure_stream() re-resolves before EVERY recording: preferred mic unplugged → falls back to system default (logged, no break); replugged → picked up again; no mic at all → app stays alive, tray tooltip "No microphone found". Jabra Speak 710 note: Realtek default records silence on the dev machine, hence the ini override there
 - **Admin required** — `keyboard` hook needs elevated privileges on Windows
 - **Auto CPU fallback** — if no NVIDIA driver/CUDA, программа сама переключается на CPU (int8). Пользователь видит в трее "CPU mode (no GPU)"
 - **VAD model** — `silero_vad_v6.onnx` must be included in PyInstaller datas (spec file)
@@ -51,7 +51,7 @@ Output: `dist/voicebutton.exe`
 | DEVICE | auto | auto=detect GPU, "cuda"/"cpu" to force |
 | COMPUTE_TYPE | auto | auto → int8_float16 on GPU (3.4x faster, same quality), int8 on CPU |
 | SAMPLE_RATE | 16000 | whisper expects 16kHz |
-| MIC_DEVICE | "Jabra" | substring match on device name, None=default |
+| MIC_DEVICE | None | None = system default input (any PC); or substring e.g. "Jabra"; re-resolved before each recording, missing device falls back to default |
 | LANGUAGE | "ru" | "auto" = detect |
 | BEAM_SIZE | 5 | beam search width (1 = fastest) |
 | HOTKEY | f9 | push-to-talk key (hold) |
