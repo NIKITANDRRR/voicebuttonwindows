@@ -139,7 +139,11 @@ The app didn't find an NVIDIA card and is running on the CPU. Not an error, just
 
 ### No text appears, log says "Audio is SILENT"
 
-Recording goes to the wrong microphone. Check that the mic is connected and selected: **Settings → System → Sound → Input**. And that mic access is allowed: **Settings → Privacy & security → Microphone**.
+Recording goes to the wrong microphone. Check that the mic is connected and selected: **Settings → System → Sound → Input**. And that mic access is allowed: **Settings → Privacy & security → Microphone**. A separate case: the default input device is a virtual audio cable (VB-Cable) that is muted — unmute it or pick a real microphone. If the right mic is not the Windows default, name it in `voicebutton.ini` (see `voicebutton.ini.example`).
+
+### F9 stops responding after the first dictation
+
+Old builds (before December 2026) shipped without the cuBLAS libraries for the GPU: the app started fine, but the very first dictation crashed and the hotkeys went silent until restart. Download the latest build from the Releases page — all libraries are bundled, nothing extra to install. Temporary workaround on an old build: put `cublas64_12.dll`, `cublasLt64_12.dll`, `cudart64_12.dll` next to the exe (these files ship with Ollama, folder `lib\ollama\cuda_v12`).
 
 ### Windows or antivirus blocks the file
 

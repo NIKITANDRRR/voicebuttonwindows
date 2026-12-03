@@ -552,13 +552,20 @@ def main():
 
     # Warm up so the first real dictation is not slow (first transcribe
     # triggers CUDA kernel init / lazy loading — used to cost ~10s).
+    # NOTE: faster-whisper is LAZY — model.transcribe() returns a generator;
+    # the encoder/decoder (and CUDA kernel init) only run when the generator
+    # is iterated. Without the loop below this "warmup" took 0.0s and warmed
+    # nothing (bug: it also masked the missing-cuBLAS crash until first F9).
     try:
         t0 = time.time()
-        model.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32),
-                         language=LANGUAGE, beam_size=1)
+        segments, _ = model.transcribe(
+            np.zeros(SAMPLE_RATE, dtype=np.float32),
+            language=LANGUAGE, beam_size=1, vad_filter=False)
+        for _ in segments:  # consume the generator -> force a GPU forward pass
+            pass
         log.info(f"Model warmed up in {time.time() - t0:.1f}s")
     except Exception as e:
-        log.warning(f"Warmup failed: {e}")
+        log.error(f"Warmup failed: {e}")
 
     # Show notification if running on CPU (no NVIDIA driver)
     if device == "cpu":
@@ -717,55 +724,63 @@ def main():
         set_tray(False, "Transcribing...")
         log.info("Transcribing...")
 
-        with recording["lock"]:
-            if not recording["frames"]:
+        # This function runs inside the keyboard-hook callback thread.
+        # An uncaught exception here kills that thread: the tray icon keeps
+        # living but ALL hotkeys stop responding (seen in the wild: missing
+        # cuBLAS DLL made the very first F9 fatal). Never let errors escape.
+        try:
+            with recording["lock"]:
+                if not recording["frames"]:
+                    set_tray(False, "Ready")
+                    return
+                audio = np.concatenate(recording["frames"], axis=0)
+                recording["frames"] = []
+
+            if audio.ndim > 1:
+                audio = audio.mean(axis=1)
+            audio = audio.astype(np.float32).flatten()
+
+            duration = len(audio) / SAMPLE_RATE
+            peak = np.abs(audio).max()
+            rms = np.sqrt(np.mean(audio ** 2))
+            log.info(f"dur={duration:.1f}s peak={peak:.4f} rms={rms:.4f}")
+            if duration < 0.3:
+                log.info("Too short, ignoring.")
                 set_tray(False, "Ready")
                 return
-            audio = np.concatenate(recording["frames"], axis=0)
-            recording["frames"] = []
+            if peak < 0.01:
+                log.warning("Audio is SILENT — wrong mic or muted?")
+                set_tray(False, "Ready")
+                return
 
-        if audio.ndim > 1:
-            audio = audio.mean(axis=1)
-        audio = audio.astype(np.float32).flatten()
+            segments, info = model.transcribe(
+                audio,
+                language=LANGUAGE,
+                beam_size=BEAM_SIZE,
+                vad_filter=True,
+                initial_prompt=build_initial_prompt(),
+                vad_parameters=dict(
+                    min_silence_duration_ms=300,
+                    speech_pad_ms=200,
+                ),
+            )
 
-        duration = len(audio) / SAMPLE_RATE
-        peak = np.abs(audio).max()
-        rms = np.sqrt(np.mean(audio ** 2))
-        log.info(f"dur={duration:.1f}s peak={peak:.4f} rms={rms:.4f}")
-        if duration < 0.3:
-            log.info("Too short, ignoring.")
+            text = " ".join(seg.text.strip() for seg in segments).strip()
+            log.info(f">> {text}")
+
+            if text:
+                history["items"].append(text)
+                if len(history["items"]) > HISTORY_SIZE:
+                    history["items"] = history["items"][-HISTORY_SIZE:]
+                history["index"] = 0
+                update_history_menu()
+                paste_text(text)
+            else:
+                log.info("(no speech detected)")
             set_tray(False, "Ready")
-            return
-        if peak < 0.01:
-            log.warning("Audio is SILENT — wrong mic or muted?")
-            set_tray(False, "Ready")
-            return
-
-        segments, info = model.transcribe(
-            audio,
-            language=LANGUAGE,
-            beam_size=BEAM_SIZE,
-            vad_filter=True,
-            initial_prompt=build_initial_prompt(),
-            vad_parameters=dict(
-                min_silence_duration_ms=300,
-                speech_pad_ms=200,
-            ),
-        )
-
-        text = " ".join(seg.text.strip() for seg in segments).strip()
-        log.info(f">> {text}")
-
-        if text:
-            history["items"].append(text)
-            if len(history["items"]) > HISTORY_SIZE:
-                history["items"] = history["items"][-HISTORY_SIZE:]
-            history["index"] = 0
-            update_history_menu()
-            paste_text(text)
-        else:
-            log.info("(no speech detected)")
-        set_tray(False, "Ready")
+        except Exception:
+            log.exception("Transcription failed — hotkeys kept alive")
+            set_tray(False, "Error (see log)")
 
     def paste_text(text):
         """Paste text at cursor position. Saves/restores clipboard."""

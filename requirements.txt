@@ -6,3 +6,7 @@ pyautogui
 pyperclip
 pystray
 Pillow
+# CUDA 12 runtime DLLs for the PyInstaller bundle (spec pulls them from
+# .venv/Lib/site-packages/nvidia/*/bin). Not imported by the app itself.
+nvidia-cublas-cu12==12.4.5.8
+nvidia-cuda-runtime-cu12==12.4.127

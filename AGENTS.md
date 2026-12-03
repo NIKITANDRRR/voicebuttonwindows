@@ -19,7 +19,7 @@ Flow: keyboard hook → sd.InputStream capture → faster-whisper transcribe (wi
 - **Model picker in tray (GPU-aware advice)** — "Model" submenu: recommend_model() maps VRAM (nvidia-smi) → tiny/base/small/medium/large-v3, marks ★; models over available VRAM disabled. Choosing saves size to voicebutton.ini (comments preserved) and restarts the app (spawn + exit; no hook race — new instance binds hotkeys only after model load)
 - **Per-machine config: voicebutton.ini** — optional INI next to script/exe overrides code defaults (gitignored; see voicebutton.ini.example). Keeps repo and installed copies from diverging: work laptop = small/cpu, home PC = medium/cuda, same code
 - **Domain vocabulary** — VOCABULARY terms (Метраникс, ТФВС, САКВ...) appended to initial_prompt; fixes "Metronics"-type errors. Overridable via ini `terms`
-- **Model warmup at startup** — dummy transcribe on 1s of zeros right after load, so first real dictation isn't slow
+- **Model warmup at startup** — dummy transcribe on 1s of zeros right after load, so first real dictation isn't slow. The generator MUST be iterated (`for _ in segments`) — faster-whisper is lazy, `model.transcribe()` alone warms nothing
 - **System tray** — no console window; green/red mic icon shows status (idle/recording). Exit via tray menu. Logs go to `%TEMP%\voicebutton.log`
 - **Russian forced by default** — LANGUAGE="ru"; "auto" caused English background audio (YouTube) to leak into dictation
 - **Russian punctuation** — initial_prompt with sample punctuated Russian text makes Whisper add commas/periods in dictation
@@ -35,6 +35,11 @@ pyinstaller voicebutton.spec
 ```
 Output: `dist/voicebutton.exe`
 
+- Build both releases: `python build_releases.py` → `dist/voicebutton-medium.exe`, `dist/voicebutton-large.exe`
+- Requires `.venv` with `nvidia-cublas-cu12==12.4.5.8` + `nvidia-cuda-runtime-cu12==12.4.127` installed (spec raises a clear error otherwise)
+- Kill any running voicebutton.exe first — a live process locks `dist/` and PyInstaller dies with `PermissionError [WinError 5]`
+- Verify DLLs actually got packed: `.venv\Scripts\python.exe scripts/verify_bundle.py dist\voicebutton-medium.exe` (green build log proves nothing)
+
 ## Gotchas
 - Run as Administrator — otherwise keyboard hook silently fails
 - If "Audio is SILENT" — wrong mic device, change MIC_DEVICE in config
@@ -42,7 +47,9 @@ Output: `dist/voicebutton.exe`
 - PyInstaller one-file mode: all DLLs packed into single exe, first run slower (extraction)
 - pystray `Menu(*items)` does NOT accept a title string — a bare "str" among items crashes `_create_menu` with `'str' object has no attribute 'visible'` AFTER the "Ready" log line (app dies before the tray icon shows). Submenus: `MenuItem("Title", Menu(*items))`. Always verify a new build by checking the process stays alive 30+s, not just by the log
 - "Ready" in the log is printed BEFORE the tray menu is built — it is NOT proof the app started; a crash can happen seconds later in `icon.run()`
-- CUDA Toolkit is NOT required for the ready EXE — the NVIDIA driver alone is enough; cuDNN/cuBLAS ship inside PyInstaller bundle (from source they must be installed separately, see faster-whisper GPU docs)
+- CUDA Toolkit is NOT required for the ready EXE — the NVIDIA driver alone is enough. cuBLAS/cuDART are bundled from pip packages `nvidia-cublas-cu12==12.4.5.8` + `nvidia-cuda-runtime-cu12==12.4.127` (spec pulls DLLs from `.venv/Lib/site-packages/nvidia/*/bin` — a build machine must have them pip-installed; from source they must be installed separately, see faster-whisper GPU docs). cuDNN is NOT needed (verified on RTX 4070, large-v3). Exe size balloons to ~600 MB — that's the price of cuBLAS (cublasLt64_12.dll alone is ~450 MB), don't "fix" it by dropping DLLs
+- ctranslate2 loads cuBLAS LAZILY (LoadLibrary at the FIRST transcribe, not at import): PyInstaller's dependency scanner never sees it, so a build without an explicit `binaries=[(cublas...)]` entry starts with a green tray and crashes on the first F9. Any runtime-LoadLibrary'd DLL needs a manual spec entry
+- An uncaught exception inside a keyboard-hook callback KILLS the hook thread silently: the tray icon stays alive but ALL hotkeys go dead until restart (first seen in the wild: missing cuBLAS on a clean machine). `stop_and_transcribe()` is fully wrapped in try/except (log.exception + tray "Error (see log)") — keep it that way for every callback
 
 ## Config (code defaults, overridden by voicebutton.ini)
 | Setting | Default | Notes |
