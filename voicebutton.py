@@ -686,48 +686,62 @@ def main():
     def ensure_stream():
         """(Re)open the input stream on the best mic available RIGHT NOW.
 
-        Called at startup and before each recording start. If the preferred
-        mic (ini [audio] mic) is gone — unplugged USB, disconnected
-        Bluetooth — falls back to the system default input, then to any other
-        real input device; when it comes back, it is picked up again. Each
-        device is tried at 16 kHz first, then its native rate. If NO input
-        device opens at all, the app stays alive and the tray tooltip says so.
-        Never raises. Returns True if a working stream exists.
+        Called at startup and before each recording start. The preferred mic
+        (ini [audio] mic, substring) is matched across ALL its host-API
+        endpoints and every endpoint is ranked WDM-KS -> WASAPI -> DirectSound
+        -> MME (on this machine only WDM-KS capture actually opens: MME gives
+        error 11, DirectSound and WASAPI both refuse). Falls back to the system
+        default, then any other real input device. If nothing opens, the app
+        stays alive with a tray hint. Never raises. True = working stream.
         """
-        want, want_name = resolve_mic(MIC_DEVICE)
-        if MIC_DEVICE and want is None:
-            log.warning(f"Mic '{MIC_DEVICE}' not found — trying system default / other inputs")
-        # physical device the stream should be bound to right now:
-        # the preferred one, or the CURRENT system default (it may have
-        # been changed in Windows while the app is running)
-        try:
-            eff = want if want is not None else sd.default.device[0]
-        except Exception:
-            eff = None
-        cur = stream_ref["stream"]
-        if (cur is not None and mic_state["ok"] and mic_state["dev"] == eff
-                and getattr(cur, "active", True)):
-            return True
+        def _api_prio(idx):
+            try:
+                name = sd.query_hostapis(sd.query_devices(idx)["hostapi"])["name"]
+            except Exception:
+                return 99
+            return {"Windows WDM-KS": 0, "Windows WASAPI": 1,
+                    "Windows DirectSound": 2, "MME": 3}.get(name, 99)
 
-        # Candidates: preferred mic first, then system default, then every
-        # other real input device (virtual/remap endpoints skipped) — the
-        # default endpoint itself may be the broken one on this machine.
-        cands = []
-        if want is not None:
-            cands.append((want, want_name))
-        cands.append((None, "System default"))
         _skip = ("переназнач", "remap", "vb-audio", "cable", "virtual", "steam")
         try:
             devs = sd.query_devices()
         except Exception:
             devs = []
+        inputs = []
         for i, d in enumerate(devs):
             if d["max_input_channels"] <= 0:
                 continue
             if any(b in d["name"].lower() for b in _skip):
                 continue
-            if i not in [c[0] for c in cands]:
-                cands.append((i, d["name"]))
+            inputs.append((i, d["name"]))
+
+        # every endpoint of the preferred mic, best host API first
+        pref = []
+        if MIC_DEVICE and isinstance(MIC_DEVICE, str):
+            pl = MIC_DEVICE.strip().lower()
+            pref = [(i, n) for (i, n) in inputs if pl in n.lower()]
+            if not pref:
+                log.warning(f"Mic '{MIC_DEVICE}' not found — trying system default / other inputs")
+        pref.sort(key=lambda t: (_api_prio(t[0]), t[0]))
+        others = [(i, n) for (i, n) in inputs if i not in [p[0] for p in pref]]
+        others.sort(key=lambda t: (_api_prio(t[0]), t[0]))
+
+        cands = pref + [(None, "System default")] + others
+
+        cur = stream_ref["stream"]
+        # reuse the open stream only if it is still alive AND still satisfies
+        # the current preference (match by name — indices shift on replug)
+        if cur is not None and mic_state["ok"] and getattr(cur, "active", True):
+            if pref:
+                if MIC_DEVICE.strip().lower() in (mic_state["name"] or "").lower():
+                    return True
+            else:
+                try:
+                    if mic_state["dev"] == sd.default.device[0]:
+                        return True
+                except Exception:
+                    pass
+            # fall through and re-resolve
 
         last_err = None
         for dev, name in cands:
@@ -744,6 +758,7 @@ def main():
                     s.start()
                 except Exception as e:
                     last_err = e
+                    log.warning(f"Mic open failed ({dev} @ {rate} Hz): {e}")
                     continue
                 # success: replace the old stream
                 if cur is not None:
@@ -775,7 +790,6 @@ def main():
                     log.info(f"Audio stream opened: {name} @ {rate} Hz")
                 return True
 
-        # nothing opened — keep the app alive, tell the user via the tray
         mic_state["ok"] = False
         log.error(f"No working microphone found: {last_err}")
         set_tray(False, "No microphone found")
@@ -1044,7 +1058,15 @@ def main():
         the new instance binds hotkeys only after its model has loaded."""
         try:
             flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
-            subprocess.Popen([sys.executable], creationflags=flags)
+            if getattr(sys, "frozen", False):
+                cmd = [sys.executable]
+            else:
+                # Running as a .py script (pythonw voicebutton.py): relaunch the
+                # SAME script. A bare [sys.executable] starts an empty interpreter
+                # that exits instantly, so the app would just vanish on restart.
+                cmd = [sys.executable, os.path.abspath(__file__)]
+            subprocess.Popen(cmd, creationflags=flags,
+                             cwd=os.path.dirname(os.path.abspath(__file__)))
         except Exception as e:
             log.error(f"Restart failed: {e} — change applies on next manual start")
             return False
