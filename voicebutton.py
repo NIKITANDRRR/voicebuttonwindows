@@ -1144,28 +1144,80 @@ def main():
         return items
 
     def build_mic_menu():
-        """Items for the Microphone submenu: current device + pick from the list."""
+        """One entry per physical mic — deduplicated across host APIs.
+
+        A USB mic shows up once per host API (MME names are truncated — e.g.
+        "Jabra EVOLV" vs the full "Jabra EVOLVE 20 MS"), so endpoints are grouped
+        by their model string and only the best (WDM-KS-first) one is kept.
+        Junk endpoints (remap / primary driver / line-in) are hidden.
+        """
+        _junk = ("переназнач", "remap", "первичный драйвер", "primary sound",
+                 "vb-audio", "cable", "virtual", "steam")
+
+        def _is_line(name):
+            ln = name.strip().lower()
+            return ln.startswith("линия") or ln.startswith("line ")
+
+        def _model(name):
+            # text inside the LAST (...) — the vendor/model id; truncated MME
+            # names have no closing paren, so take the tail after the last "("
+            ln = name.lower()
+            p = ln.rfind("(")
+            return (ln[p + 1:].rstrip(")").strip()) if p >= 0 else ln.strip()
+
+        def _prio(i):
+            try:
+                n = sd.query_hostapis(sd.query_devices(i)["hostapi"])["name"]
+            except Exception:
+                return 99
+            return {"Windows WDM-KS": 0, "Windows WASAPI": 1,
+                    "Windows DirectSound": 2, "MME": 3}.get(n, 99)
+
+        try:
+            devs = sd.query_devices()
+        except Exception:
+            devs = []
+
+        infos = []
+        for i, d in enumerate(devs):
+            if d["max_input_channels"] <= 0:
+                continue
+            if any(b in d["name"].lower() for b in _junk) or _is_line(d["name"]):
+                continue
+            infos.append([i, d["name"], _model(d["name"])])
+
+        # canonical model = the longest model string this one is a prefix of
+        # (merges truncated MME names: "jabra evolv" -> "jabra evolve 20 ms")
+        models = sorted({m for _, _, m in infos}, key=len, reverse=True)
+
+        def _canon(m):
+            for M in models:
+                if M.startswith(m):
+                    return M
+            return m
+
+        groups = {}
+        for i, name, m in infos:
+            groups.setdefault(_canon(m), []).append((i, name))
+
+        reps = []
+        for lst in groups.values():
+            lst.sort(key=lambda t: (_prio(t[0]), t[0]))
+            reps.append(lst[0][1])  # best endpoint's name (display + save value)
+        reps.sort(key=str.lower)
+
         items = [pystray.MenuItem(f"Current: {mic_state['name']}", None, enabled=False)]
         if mic_state["is_default"]:
             items.append(pystray.MenuItem("System default (current)", None, enabled=False))
         else:
             items.append(pystray.MenuItem("System default", _make_ini_switch("audio", "mic", "")))
         items.append(pystray.Menu.SEPARATOR)
-        try:
-            devs = sd.query_devices()
-        except Exception:
-            devs = []
-        for i, d in enumerate(devs):
-            if d["max_input_channels"] <= 0:
-                continue
-            name = d["name"]
-            # mark by NAME: device indices shift when mics are unplugged
+        for name in reps:
             if name == mic_state["name"] and not mic_state["is_default"]:
                 items.append(pystray.MenuItem(name[:48] + "  (current)", None, enabled=False))
             else:
                 items.append(pystray.MenuItem(name[:48], _make_ini_switch("audio", "mic", name)))
         return items
-
     def build_menu():
         items = [
             pystray.MenuItem("VoiceButton", None, enabled=False),
