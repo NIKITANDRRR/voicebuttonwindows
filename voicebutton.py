@@ -33,7 +33,9 @@ HOTKEY = "f9"               # push-to-talk key (hold to record)
 CONTINUOUS_HOTKEY = "f10"   # continuous mode toggle (press once)
 HISTORY_KEY = "f8"          # paste from history (repeated presses go further back)
 HISTORY_SIZE = 10           # recent dictations kept in memory
-SOUND_FEEDBACK = True       # beep on record start/stop
+SOUND_FEEDBACK = True       # master switch: any beep at all
+BEEP_START = True           # beep when recording starts   (local option)
+BEEP_STOP = True            # beep when recording stops    (local option)
 OVERLAY_ENABLED = True      # mic level bar overlay while recording
 
 # Initial prompt gives Whisper a hint to add punctuation in Russian.
@@ -100,7 +102,7 @@ CONFIG_FILE = Path(
 def _load_config_file():
     global MODEL_SIZE, DEVICE, COMPUTE_TYPE, BEAM_SIZE, LANGUAGE, MIC_DEVICE
     global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
-    global SOUND_FEEDBACK, OVERLAY_ENABLED
+    global SOUND_FEEDBACK, OVERLAY_ENABLED, BEEP_START, BEEP_STOP
 
     import configparser
     parser = configparser.ConfigParser()
@@ -128,6 +130,9 @@ def _load_config_file():
     HISTORY_SIZE = parser.getint("hotkeys", "history_size", fallback=HISTORY_SIZE)
 
     SOUND_FEEDBACK = parser.getboolean("feedback", "sound", fallback=SOUND_FEEDBACK)
+    # Per-beep switches: default to the master value, so old ini files keep working.
+    BEEP_START = parser.getboolean("feedback", "beep_start", fallback=SOUND_FEEDBACK)
+    BEEP_STOP = parser.getboolean("feedback", "beep_stop", fallback=SOUND_FEEDBACK)
     OVERLAY_ENABLED = parser.getboolean("feedback", "overlay", fallback=OVERLAY_ENABLED)
 
     _prompt = parser.get("prompt", "initial_prompt", fallback="").strip()
@@ -154,6 +159,28 @@ def build_initial_prompt():
 
 
 # ── Helper functions ─────────────────────────────────────
+
+
+def resample_to(audio, src_rate, dst_rate=SAMPLE_RATE):
+    """Resample mono float32 audio (no scipy in the venv).
+
+    LOCAL (30.11): the built-in HD Audio mic refuses 16 kHz in every host API
+    (MME error 11 / WASAPI "Invalid sample rate"), so we record at the device's
+    native rate and band-limit down to 16 kHz here. FFT keeps the spectrum below
+    the new Nyquist, which is what Whisper expects.
+    """
+    if src_rate == dst_rate or len(audio) == 0:
+        return audio
+    audio = np.asarray(audio, dtype=np.float32).flatten()
+    n_out = max(1, int(round(len(audio) * dst_rate / src_rate)))
+    # Huge buffers: FFT would need too much RAM -> plain linear interp instead.
+    if len(audio) > 4_000_000:
+        idx = np.linspace(0, len(audio) - 1, n_out, dtype=np.float64)
+        return np.interp(idx, np.arange(len(audio)), audio).astype(np.float32)
+    spec = np.fft.rfft(audio)
+    spec = spec[: n_out // 2 + 1]
+    out = np.fft.irfft(spec, n=n_out) * (n_out / len(audio))
+    return out.astype(np.float32)
 
 
 def detect_device():
@@ -578,7 +605,7 @@ def main():
     # Works on ANY machine: no hardcoded device list, a missing preferred mic
     # degrades to the default instead of breaking, replugging is picked up,
     # and a machine with no mic at all keeps the app alive with a tray hint.
-    mic_state = {"dev": None, "name": "System default", "ok": False, "is_default": True}
+    mic_state = {"dev": None, "name": "System default", "ok": False, "is_default": True, "rate": SAMPLE_RATE}
     stream_ref = {"stream": None}
 
     # ── State ───────────────────────────────────────────────
@@ -620,9 +647,16 @@ def main():
             block = indata[:, 0]
             overlay["level"] = float(np.sqrt(np.mean(block ** 2)))
 
-    def play_beep(freq, dur=0.12):
-        """Non-blocking beep; a worker thread so winsound never stalls the hook."""
-        if not SOUND_FEEDBACK:
+    def play_beep(freq, dur=0.12, kind=None):
+        """Non-blocking beep; a worker thread so winsound never stalls the hook.
+
+        kind: "start" | "stop" | None — start/stop can be switched off on their
+        own (tray → Beeps, or [feedback] beep_start / beep_stop in the ini).
+        """
+        enabled = SOUND_FEEDBACK and (BEEP_START if kind == "start" else
+                                      BEEP_STOP if kind == "stop" else True)
+        if not enabled:
+            log.info(f"Beep ({kind or 'generic'}) is off — skipped")
             return
 
         def _b():
@@ -634,17 +668,35 @@ def main():
 
         threading.Thread(target=_b, daemon=True).start()
 
+    def _rates_for(dev):
+        """Sample rates to try for a device, best first: 16 kHz (what Whisper
+        wants), then the device's native rate and other common ones. Built-in
+        mics often refuse 16 kHz (MME error 11 / WASAPI "Invalid sample rate"),
+        so we fall back to the native rate and resample before transcription."""
+        rates = [SAMPLE_RATE]
+        try:
+            native = int(round(sd.query_devices(dev)["default_samplerate"])) if dev is not None else 48000
+        except Exception:
+            native = 48000
+        for r in (native, 48000, 44100, 32000):
+            if r and r not in rates:
+                rates.append(r)
+        return rates
+
     def ensure_stream():
         """(Re)open the input stream on the best mic available RIGHT NOW.
 
         Called at startup and before each recording start. If the preferred
         mic (ini [audio] mic) is gone — unplugged USB, disconnected
-        Bluetooth — falls back to the system default input; when it comes
-        back, it is picked up again. If NO input device opens at all, the
-        app stays alive and the tray tooltip says so. Never raises.
-        Returns True if a working stream exists.
+        Bluetooth — falls back to the system default input, then to any other
+        real input device; when it comes back, it is picked up again. Each
+        device is tried at 16 kHz first, then its native rate. If NO input
+        device opens at all, the app stays alive and the tray tooltip says so.
+        Never raises. Returns True if a working stream exists.
         """
         want, want_name = resolve_mic(MIC_DEVICE)
+        if MIC_DEVICE and want is None:
+            log.warning(f"Mic '{MIC_DEVICE}' not found — trying system default / other inputs")
         # physical device the stream should be bound to right now:
         # the preferred one, or the CURRENT system default (it may have
         # been changed in Windows while the app is running)
@@ -657,70 +709,89 @@ def main():
                 and getattr(cur, "active", True)):
             return True
 
-        # swap (or first open): preferred device first, then system default
-        candidates = [want, None] if want is not None else [None]
-        last_err = None
-        for dev in candidates:
-            try:
-                s = sd.InputStream(
-                    samplerate=SAMPLE_RATE,
-                    channels=1,
-                    dtype="float32",
-                    callback=audio_callback,
-                    blocksize=int(SAMPLE_RATE * 0.1),
-                    device=dev,
-                )
-                s.start()
-            except Exception as e:
-                last_err = e
+        # Candidates: preferred mic first, then system default, then every
+        # other real input device (virtual/remap endpoints skipped) — the
+        # default endpoint itself may be the broken one on this machine.
+        cands = []
+        if want is not None:
+            cands.append((want, want_name))
+        cands.append((None, "System default"))
+        _skip = ("переназнач", "remap", "vb-audio", "cable", "virtual", "steam")
+        try:
+            devs = sd.query_devices()
+        except Exception:
+            devs = []
+        for i, d in enumerate(devs):
+            if d["max_input_channels"] <= 0:
                 continue
-            # success: replace the old stream
-            if cur is not None:
+            if any(b in d["name"].lower() for b in _skip):
+                continue
+            if i not in [c[0] for c in cands]:
+                cands.append((i, d["name"]))
+
+        last_err = None
+        for dev, name in cands:
+            for rate in _rates_for(dev):
                 try:
-                    cur.stop()
-                    cur.close()
-                except Exception:
-                    pass
-            stream_ref["stream"] = s
-            mic_state["ok"] = True
-            if dev is None:
-                mic_state["is_default"] = True
-                try:
-                    mic_state["dev"] = sd.default.device[0]
-                    mic_state["name"] = sd.query_devices(mic_state["dev"])["name"]
-                except Exception:
-                    mic_state["dev"] = None
-                    mic_state["name"] = "System default"
-            else:
-                mic_state["is_default"] = False
-                mic_state["dev"] = dev
-                mic_state["name"] = want_name
-            if MIC_DEVICE and want is None:
-                log.warning(f"Mic '{MIC_DEVICE}' not found — using system default input")
-            elif mic_state["is_default"]:
-                log.info(f"Mic: system default input #{mic_state['dev']} ({mic_state['name']})")
-            else:
-                log.info(f"Mic matched: #{mic_state['dev']} {mic_state['name']}")
-            return True
+                    s = sd.InputStream(
+                        samplerate=int(rate),
+                        channels=1,
+                        dtype="float32",
+                        callback=audio_callback,
+                        blocksize=int(rate * 0.1),
+                        device=dev,
+                    )
+                    s.start()
+                except Exception as e:
+                    last_err = e
+                    continue
+                # success: replace the old stream
+                if cur is not None:
+                    try:
+                        cur.stop()
+                        cur.close()
+                    except Exception:
+                        pass
+                stream_ref["stream"] = s
+                mic_state["ok"] = True
+                mic_state["rate"] = int(rate)
+                if dev is None:
+                    mic_state["is_default"] = True
+                    try:
+                        mic_state["dev"] = sd.default.device[0]
+                        mic_state["name"] = sd.query_devices(mic_state["dev"])["name"]
+                    except Exception:
+                        mic_state["dev"] = None
+                        mic_state["name"] = "System default"
+                else:
+                    mic_state["is_default"] = False
+                    mic_state["dev"] = dev
+                    mic_state["name"] = name
+                if mic_state["is_default"]:
+                    log.info(f"Mic: system default input #{mic_state['dev']} ({mic_state['name']})")
+                elif rate != SAMPLE_RATE:
+                    log.info(f"Audio stream opened: {name} @ {rate} Hz (native, will resample)")
+                else:
+                    log.info(f"Audio stream opened: {name} @ {rate} Hz")
+                return True
 
         # nothing opened — keep the app alive, tell the user via the tray
         mic_state["ok"] = False
         log.error(f"No working microphone found: {last_err}")
         set_tray(False, "No microphone found")
         return False
-
     def start_recording():
         recording["active"] = True
         recording["frames"] = []
         overlay["visible"] = True
-        play_beep(880, 0.10)
+        play_beep(880, 0.10, "start")
         set_tray(True, "Recording...")
         log.info("● Recording...")
 
     def stop_and_transcribe():
         recording["active"] = False
         overlay["visible"] = False
-        play_beep(440, 0.15)
+        play_beep(440, 0.15, "stop")
         set_tray(False, "Transcribing...")
         log.info("Transcribing...")
 
@@ -739,6 +810,14 @@ def main():
             if audio.ndim > 1:
                 audio = audio.mean(axis=1)
             audio = audio.astype(np.float32).flatten()
+
+            # Stream may have run at the device's native rate (44.1/48 kHz) —
+            # bring it down to Whisper's 16 kHz before transcribing.
+            _rate = mic_state.get("rate", SAMPLE_RATE)
+            if _rate != SAMPLE_RATE and len(audio):
+                _before = len(audio)
+                audio = resample_to(audio, _rate, SAMPLE_RATE)
+                log.info(f"Resampled {_rate} -> {SAMPLE_RATE} Hz ({_before} -> {len(audio)} samples)")
 
             duration = len(audio) / SAMPLE_RATE
             peak = np.abs(audio).max()
@@ -918,11 +997,22 @@ def main():
     # recording (see ensure_stream). Failure here does NOT kill the app.
     ensure_stream()
 
-    # Bind hotkeys
-    keyboard.on_press_key(HOTKEY, on_press, suppress=False)
-    keyboard.on_release_key(HOTKEY, on_release, suppress=False)
-    keyboard.on_press_key(CONTINUOUS_HOTKEY, on_continuous, suppress=False)
-    keyboard.on_press_key(HISTORY_KEY, on_history, suppress=False)
+    # Bind hotkeys — wrapped so an exception in a hook callback (which runs
+    # in the keyboard listener thread and would otherwise be silently swallowed)
+    # logs its entry and error instead of killing the hotkeys.
+    def _safe_hotkey(name, fn):
+        def _wrapped(event):
+            try:
+                log.info(f"[hotkey] {name}")
+                fn(event)
+            except Exception as e:
+                log.error(f"Hotkey handler {name} failed: {e}", exc_info=True)
+        return _wrapped
+
+    keyboard.on_press_key(HOTKEY, _safe_hotkey("ptt-press", on_press), suppress=False)
+    keyboard.on_release_key(HOTKEY, _safe_hotkey("ptt-release", on_release), suppress=False)
+    keyboard.on_press_key(CONTINUOUS_HOTKEY, _safe_hotkey("continuous", on_continuous), suppress=False)
+    keyboard.on_press_key(HISTORY_KEY, _safe_hotkey("history", on_history), suppress=False)
 
     log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
              f"{HISTORY_KEY.upper()} pastes history.")
@@ -981,19 +1071,36 @@ def main():
             _make_ini_switch("model", "size", size)(icon, item)
         return _switch
 
-    def _toggle_beeps(icon, item):
-        """Checkbox: instantly mute/unmute record beeps; persists to ini (no restart)."""
-        global SOUND_FEEDBACK
-        SOUND_FEEDBACK = not SOUND_FEEDBACK
-        log.info(f"Sound feedback toggled: {'ON' if SOUND_FEEDBACK else 'OFF'}")
-        try:
-            _save_ini_setting("feedback", "sound", "true" if SOUND_FEEDBACK else "false")
-        except Exception as e:
-            log.error(f"Config save failed: {e}")
-        try:
-            icon.menu = build_menu()
-        except Exception:
-            pass
+    def _make_beep_toggle(which):
+        """Tray checkbox: switch the start/stop beep on/off live and persist it."""
+        def _toggle(icon, item):
+            global BEEP_START, BEEP_STOP
+            if which == "start":
+                BEEP_START = not BEEP_START
+                value = BEEP_START
+                _save_ini_setting("feedback", "beep_start", "true" if value else "false")
+            else:
+                BEEP_STOP = not BEEP_STOP
+                value = BEEP_STOP
+                _save_ini_setting("feedback", "beep_stop", "true" if value else "false")
+            log.info(f"Beep {which} -> {'on' if value else 'off'}")
+            try:
+                update_history_menu()  # rebuild the menu so the tick refreshes
+            except Exception:
+                pass
+        return _toggle
+
+    def build_beep_menu():
+        items = [
+            pystray.MenuItem(f"Master (ini sound): {'on' if SOUND_FEEDBACK else 'off'}",
+                             None, enabled=False),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Beep at record start", _make_beep_toggle("start"),
+                             checked=lambda item: BEEP_START, enabled=SOUND_FEEDBACK),
+            pystray.MenuItem("Beep at record stop", _make_beep_toggle("stop"),
+                             checked=lambda item: BEEP_STOP, enabled=SOUND_FEEDBACK),
+        ]
+        return items
 
     def build_model_menu():
         """Items for the Model submenu: GPU advice + model picker."""
@@ -1055,8 +1162,7 @@ def main():
             pystray.MenuItem("Model", pystray.Menu(*build_model_menu())),
             pystray.MenuItem("Microphone", pystray.Menu(*build_mic_menu())),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Beeps (start/stop)", _toggle_beeps,
-                             checked=lambda item: SOUND_FEEDBACK),
+            pystray.MenuItem("Beeps", pystray.Menu(*build_beep_menu())),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(f"Cache: {cache_display}", None, enabled=False),
             pystray.MenuItem(f"Log: {LOG_FILE}", None, enabled=False),
@@ -1088,4 +1194,23 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # A tray-less crash used to be invisible — the app just vanished (pythonw
+    # has no console). Log the traceback and show a dialog before exiting.
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException as _fatal:
+        import traceback
+        log.error("FATAL: " + traceback.format_exc())
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                0,
+                f"VoiceButton не запустился:\n\n{_fatal}\n\nПолный лог:\n{LOG_FILE}",
+                "VoiceButton — ошибка",
+                0x10,
+            )
+        except Exception:
+            pass
+        raise
