@@ -837,10 +837,15 @@ def main():
         set_tray(False, "Transcribing...")
         log.info("Transcribing...")
 
-        # This function runs inside the keyboard-hook callback thread.
-        # An uncaught exception here kills that thread: the tray icon keeps
-        # living but ALL hotkeys stop responding (seen in the wild: missing
-        # cuBLAS DLL made the very first F9 fatal). Never let errors escape.
+        # NEVER transcribe inside the hotkey callback: a low-level keyboard
+        # hook that blocks for seconds freezes ALL keyboard input and the
+        # synthetic Ctrl+V gets lost/delayed — that is the "works every other
+        # time, the text just stays in the clipboard" report.
+        threading.Thread(target=_transcribe_worker, daemon=True).start()
+
+    def _transcribe_worker():
+        # An uncaught exception here only kills the worker, not the hook — but
+        # a silent failure is worse, so log it with a traceback.
         try:
             with recording["lock"]:
                 if not recording["frames"]:
@@ -903,41 +908,83 @@ def main():
             log.exception("Transcription failed — hotkeys kept alive")
             set_tray(False, "Error (see log)")
 
+    def _foreground_info():
+        """pid / exe / title of the window the paste will land in (diagnostics)."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u32 = ctypes.WinDLL("user32", use_last_error=True)
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            hwnd = u32.GetForegroundWindow()
+            pid = wintypes.DWORD()
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            n = u32.GetWindowTextLengthW(hwnd)
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.GetWindowTextW(hwnd, buf, n + 1)
+            exe = "?"
+            h = k32.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFORMATION
+            if h:
+                try:
+                    b = ctypes.create_unicode_buffer(260)
+                    size = wintypes.DWORD(260)
+                    if k32.QueryFullProcessImageNameW(h, 0, b, ctypes.byref(size)):
+                        exe = b.value.rsplit("\\", 1)[-1]
+                finally:
+                    k32.CloseHandle(h)
+            return f"pid={pid.value} exe={exe} title={buf.value!r}"
+        except Exception as e:
+            return f"<unknown: {e}>"
+
     def paste_text(text):
-        """Paste text at cursor position. Saves/restores clipboard."""
+        """Paste text at the cursor position. Saves/restores the clipboard.
+
+        The keys are sent from a WORKER thread, never from the hotkey callback:
+        the `keyboard` library dispatches its own hook on that thread, so a
+        synthetic Ctrl+V sent from inside the callback is dropped — the text
+        reached the clipboard but never the target window.
+        """
         import pyperclip
 
+        log.info(f"Paste target: {_foreground_info()}")
+        saved = None
         try:
             saved = pyperclip.paste()
-        except Exception:
-            saved = None
+        except Exception as e:
+            log.warning(f"Clipboard read failed (non-text data?) — will not restore: {e}")
 
         pyperclip.copy(text)
-        time.sleep(0.05)
+        time.sleep(0.08)
 
-        try:
-            keyboard.press("ctrl")
-            keyboard.press("v")
-            keyboard.release("v")
-            keyboard.release("ctrl")
-            log.info("Ctrl+V sent.")
-        except Exception as e:
-            log.error(f"keyboard Ctrl+V failed: {e}")
+        def _send_and_restore():
             try:
-                import pyautogui
-                pyautogui.hotkey("ctrl", "v")
-            except Exception as e2:
-                log.error(f"pyautogui fallback failed: {e2}")
+                keyboard.press("ctrl")
+                time.sleep(0.03)
+                keyboard.press("v")
+                time.sleep(0.03)
+                keyboard.release("v")
+                time.sleep(0.02)
+                keyboard.release("ctrl")
+                log.info("Ctrl+V sent (worker thread).")
+            except Exception as e:
+                log.error(f"keyboard Ctrl+V failed: {e}")
+                try:
+                    import pyautogui
+                    pyautogui.hotkey("ctrl", "v")
+                    log.info("pyautogui Ctrl+V sent.")
+                except Exception as e2:
+                    log.error(f"pyautogui fallback failed: {e2}")
 
-        def _restore():
-            time.sleep(0.3)
+            time.sleep(0.7)
             try:
-                if saved is not None:
+                if saved is None:
+                    log.warning("Clipboard not restored (previous content unreadable) — dictated text stays in the clipboard.")
+                else:
                     pyperclip.copy(saved)
-            except Exception:
-                pass
+                    log.info("Clipboard restored.")
+            except Exception as e:
+                log.warning(f"Clipboard restore failed: {e}")
 
-        threading.Thread(target=_restore, daemon=True).start()
+        threading.Thread(target=_send_and_restore, daemon=True).start()
 
     # ── Hotkey handlers ─────────────────────────────────────
     def on_press(event):
