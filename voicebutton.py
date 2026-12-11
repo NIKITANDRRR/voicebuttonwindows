@@ -605,7 +605,8 @@ def main():
     # Works on ANY machine: no hardcoded device list, a missing preferred mic
     # degrades to the default instead of breaking, replugging is picked up,
     # and a machine with no mic at all keeps the app alive with a tray hint.
-    mic_state = {"dev": None, "name": "System default", "ok": False, "is_default": True, "rate": SAMPLE_RATE}
+    mic_state = {"dev": None, "name": "System default", "ok": False, "is_default": True,
+                 "from_pref": False, "rate": SAMPLE_RATE}
     stream_ref = {"stream": None}
 
     # ── State ───────────────────────────────────────────────
@@ -729,22 +730,41 @@ def main():
         cands = pref + [(None, "System default")] + others
 
         cur = stream_ref["stream"]
+        cur_alive = cur is not None and mic_state["ok"] and getattr(cur, "active", True)
         # reuse the open stream only if it is still alive AND still satisfies
         # the current preference (match by name — indices shift on replug)
-        if cur is not None and mic_state["ok"] and getattr(cur, "active", True):
+        if cur_alive:
+            cur_name = (mic_state["name"] or "").lower()
             if pref:
-                if MIC_DEVICE.strip().lower() in (mic_state["name"] or "").lower():
+                # the ini substring, or an endpoint of the SAME preferred mic we
+                # already opened — its host-API name may not contain the ini
+                # string ("HD Audio Microphone" vs "2- High Definition Audio")
+                if MIC_DEVICE.strip().lower() in cur_name or mic_state.get("from_pref"):
                     return True
             else:
-                try:
-                    if mic_state["dev"] == sd.default.device[0]:
-                        return True
-                except Exception:
-                    pass
+                # No preferred mic: KEEP a working stream instead of re-resolving
+                # on every press. Re-resolving is what killed F9 at home: the
+                # fallback lands on an exclusive WDM-KS endpoint, and the app's
+                # OWN open handle makes the second open fail ("Invalid device" /
+                # "Device unavailable") -> ensure_stream() False -> no recording.
+                if mic_state.get("is_default"):
+                    try:
+                        if mic_state.get("dev") == sd.default.device[0]:
+                            return True
+                    except Exception:
+                        pass
+                best = min(inputs, key=lambda t: (_api_prio(t[0]), t[0])) if inputs else None
+                if best is not None and best[0] == mic_state.get("dev"):
+                    return True
             # fall through and re-resolve
 
         last_err = None
         for dev, name in cands:
+            # Already holding this very endpoint? A second handle on an exclusive
+            # WDM-KS endpoint fails — that failure is us, not a dead mic.
+            if cur_alive and ((dev is None and mic_state.get("is_default"))
+                              or (dev is not None and dev == mic_state.get("dev"))):
+                return True
             for rate in _rates_for(dev):
                 try:
                     s = sd.InputStream(
@@ -772,6 +792,7 @@ def main():
                 mic_state["rate"] = int(rate)
                 if dev is None:
                     mic_state["is_default"] = True
+                    mic_state["from_pref"] = False
                     try:
                         mic_state["dev"] = sd.default.device[0]
                         mic_state["name"] = sd.query_devices(mic_state["dev"])["name"]
@@ -782,6 +803,7 @@ def main():
                     mic_state["is_default"] = False
                     mic_state["dev"] = dev
                     mic_state["name"] = name
+                    mic_state["from_pref"] = any(dev == p[0] for p in pref)
                 if mic_state["is_default"]:
                     log.info(f"Mic: system default input #{mic_state['dev']} ({mic_state['name']})")
                 elif rate != SAMPLE_RATE:
@@ -790,6 +812,12 @@ def main():
                     log.info(f"Audio stream opened: {name} @ {rate} Hz")
                 return True
 
+        # Nothing opened. If we still HOLD a live stream, keep using it: an
+        # exclusive endpoint refuses a second handle, so failing to re-open our
+        # own device must not make the app go deaf.
+        if cur_alive:
+            log.warning(f"No mic could be opened ({last_err}); keeping the existing stream")
+            return True
         mic_state["ok"] = False
         log.error(f"No working microphone found: {last_err}")
         set_tray(False, "No microphone found")
