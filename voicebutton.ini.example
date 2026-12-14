@@ -6,6 +6,8 @@
 
 [model]
 # size = medium          ; tiny / base / small / medium / large-v2 / large-v3
+# engine = auto          ; auto (GigaAM without NVIDIA, Whisper on CUDA) / gigaam / whisper
+# gigaam = gigaam-v4-e2e-rnnt  ; GigaAM engine model (Russian + English, punctuation built in, ~255 MB)
 # device = auto          ; auto (detect GPU) / cuda / cpu
 # compute = auto         ; auto (int8_float16 on GPU, int8 on CPU) / float16 / int8 ...
 # beam = 5               ; 1 = fastest, 5 = most accurate
@@ -29,8 +31,13 @@
 
 [prompt]
 # Punctuation sample + terms are combined into Whisper's initial prompt (~224 tokens).
+# For the GigaAM engine the same terms are restored after transcription (exact match,
+# no fuzzy rewriting) — e.g. "метраникс" -> "Метраникс".
 # initial_prompt = Привет, как дела? Это пример текста с запятыми, точками и вопросительными знаками.
-# terms = Метраникс, Метран, ПГ Метран, КМ, ЧЗ, ТФВС, САКВ, ФИО, артикул
+# terms = Метраникс, Метран, ПГ Метран, КМ, ЧЗ, ЧЦЗ, ТЭО, ТФВС, САКВ, САК, ФИО, артикул
+# Known mishearings repaired after transcription (GigaAM): misheard=correct pairs,
+# added to the built-ins (скв=САКВ, сакаве=САКВ, тфлс=ТФВС, тфс=ТФВС).
+# fix = скв=САКВ, тфлс=ТФВС
 
 [feedback]
 # sound = true           ; beep on record start (880) / stop (440)

@@ -2,6 +2,18 @@
 import glob
 import os
 
+from PyInstaller.utils.hooks import (
+    copy_metadata,
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+)
+
+# VOICEBUTTON_VARIANT=cpu builds the CPU release: GigaAM engine by default and
+# NO CUDA runtime in the bundle (~0.5 GB smaller). Any other value (or unset)
+# builds the GPU release with the CUDA runtime below. Set by build_releases.py.
+CPU_VARIANT = os.environ.get("VOICEBUTTON_VARIANT", "").lower() == "cpu"
+
 # ── CUDA 12 runtime DLLs ──────────────────────────────────────────────────
 # ctranslate2 loads cuBLAS LAZILY (at first transcribe, not at import), so
 # PyInstaller's dependency scanner never sees it: a build without these DLLs
@@ -16,27 +28,43 @@ def _nvidia_dll(name):
     if not hits:
         raise RuntimeError(
             f"{name} not found in .venv. Install with:\n"
-            "  .venv\\Scripts\\pip install "
+            "  .venv\\\\Scripts\\pip install "
             "nvidia-cublas-cu12==12.4.5.8 nvidia-cuda-runtime-cu12==12.4.127"
         )
     return (hits[0], '.')
 
 
-cuda_binaries = [
+cuda_binaries = [] if CPU_VARIANT else [
     _nvidia_dll('cublas64_12.dll'),
     _nvidia_dll('cublasLt64_12.dll'),
     _nvidia_dll('cudart64_12.dll'),
 ]
 
+# ── onnxruntime (GigaAM engine) ───────────────────────────────────────────
+# The same trap as cuBLAS, one layer down: onnxruntime loads
+# onnxruntime_providers_shared.dll and reads its capability files when a
+# session is created — at runtime, invisible to the dependency scanner.
+# onnx-asr ships its feature extractors as .onnx/.npz data files
+# (preprocessors/data/gigaam_v4.onnx is the one GigaAM-v4 needs). Its
+# __init__ also asks importlib.metadata for its own version at import time —
+# without the dist-info the frozen app dies with
+# "PackageNotFoundError: onnx-asr" the moment the engine loads (seen 14.12.2026).
+onnx_binaries = collect_dynamic_libs("onnxruntime")
+onnx_datas = (collect_data_files("onnxruntime") + collect_data_files("onnx_asr")
+              + copy_metadata("onnx-asr"))
+
 a = Analysis(
     ['voicebutton.py'],
     pathex=[],
-    binaries=cuda_binaries,
+    binaries=cuda_binaries + onnx_binaries,
     datas=[
         (os.path.join(SPECPATH, '.venv', 'Lib', 'site-packages', 'faster_whisper', 'assets'), 'faster_whisper\\assets'),
-    ],
+    ] + onnx_datas,
     hiddenimports=[
         'faster_whisper',
+        'onnx_asr',
+        'onnxruntime',
+        'huggingface_hub',
         'keyboard',
         'sounddevice',
         'numpy',
@@ -48,7 +76,7 @@ a = Analysis(
         'PIL.ImageDraw',
         'ctypes',
         'threading',
-    ],
+    ] + collect_submodules("onnx_asr"),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -69,7 +97,9 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    upx_exclude=['cublas64_12.dll', 'cublasLt64_12.dll', 'cudart64_12.dll'],
+    upx_exclude=['cublas64_12.dll', 'cublasLt64_12.dll', 'cudart64_12.dll',
+                 'onnxruntime.dll', 'onnxruntime_providers_shared.dll',
+                 'onnxruntime_pybind11_state.pyd'],
     runtime_tmpdir=None,
     console=False,
     disable_windowed_traceback=False,

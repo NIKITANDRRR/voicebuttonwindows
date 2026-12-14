@@ -10,3 +10,6 @@ Pillow
 # .venv/Lib/site-packages/nvidia/*/bin). Not imported by the app itself.
 nvidia-cublas-cu12==12.4.5.8
 nvidia-cuda-runtime-cu12==12.4.127
+# GigaAM-v4 engine for machines without NVIDIA (CPU build): Russian + English,
+# punctuation built in, runs on onnxruntime's CPU provider.
+onnx-asr[cpu]>=0.13

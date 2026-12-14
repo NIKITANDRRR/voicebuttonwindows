@@ -10,7 +10,7 @@
 
 VoiceButton types what you say. Hold **F9**, speak, release **F9** — the text appears wherever the cursor is: Telegram, Word, a browser, an email.
 
-With an NVIDIA graphics card recognition is fast. Without one the app still runs, just slower.
+With an NVIDIA graphics card recognition is fast. There are two editions: the GPU edition runs the Whisper model, the CPU edition (`voicebutton-cpu.exe`) runs GigaAM on the processor — it matches the medium model on Russian and barely makes you wait.
 
 ## Why recognition is so fast
 
@@ -26,10 +26,10 @@ Two decisions inside the program are responsible for the speed. Nothing to confi
 
 | Item | Why |
 |---|---|
-| Windows 10 or 11 | the OS the app runs on |
-| NVIDIA graphics card | speeds up recognition |
-| NVIDIA driver | without it the app can't see the GPU |
-| Microphone | you speak into it |
+| Windows 10 or 11, 64-bit | the OS the app runs on |
+| NVIDIA graphics card | speeds up recognition — GPU editions only |
+| NVIDIA driver | without it the app can't see the GPU — GPU editions only |
+| Microphone | you speak into it; any model works, the system default is used |
 
 You do **not** need the full CUDA Toolkit (the multi-gigabyte developer package). The regular NVIDIA driver is enough — that's what people usually mean when they say "CUDA driver".
 
@@ -42,7 +42,7 @@ You do **not** need the full CUDA Toolkit (the multi-gigabyte developer package)
 3. Expand the **Display adapters** section.
 4. Two possibilities:
    - **"NVIDIA GeForce …"** is listed — you have the card, go to step 2.
-   - Only **"Intel …"** or **"AMD …"** — no NVIDIA card. The app will run on the CPU; skip to step 4.
+   - Only **"Intel …"** or **"AMD …"** — no NVIDIA card. Take the CPU edition `voicebutton-cpu.exe`: it is built for the processor. Skip to step 4.
 
 ---
 
@@ -77,20 +77,21 @@ The driver is the software that lets Windows talk to your graphics card. You ins
 
 ## Step 4. Download the app and pick a build
 
-The [Releases](https://github.com/NIKITANDRRR/voicebuttonwindows/releases) page has two ready-made files. Choose by the amount of VRAM (video memory):
+The [Releases](https://github.com/NIKITANDRRR/voicebuttonwindows/releases) page has three ready-made files:
 
-| File | VRAM needed | Typical GPUs |
-|---|---|---|
-| `voicebutton-medium.exe` | 6 GB+ | RTX 2060, 3060, 4060 |
-| `voicebutton-large.exe` | 10 GB+ | RTX 3080, 4070, 4080 |
+| File | For which computer | VRAM needed | Typical GPUs |
+|---|---|---|---|
+| `voicebutton-cpu.exe` | no NVIDIA card (any processor) | — | laptops, office PCs |
+| `voicebutton-medium.exe` | with an NVIDIA card | 6 GB+ | RTX 2060, 3060, 4060 |
+| `voicebutton-large.exe` | with an NVIDIA card | 10 GB+ | RTX 3080, 4070, 4080 |
 
-How to check your VRAM:
+You only need to know your VRAM for the GPU editions. How to check it:
 
 1. **Ctrl + Shift + Esc** opens Task Manager.
 2. **Performance** tab → **GPU** on the left.
 3. The **Dedicated GPU memory** line is your VRAM.
 
-If in doubt, take `voicebutton-medium.exe`: it fits most modern cards, and its Russian and English accuracy is already high.
+If you have NVIDIA and are in doubt, take `voicebutton-medium.exe`: it fits most modern cards, and its Russian and English accuracy is already high. The CPU edition comes in one variant — nothing to choose there.
 
 ---
 
@@ -109,9 +110,9 @@ To always run elevated: right-click the file → **Properties** → **Compatibil
 
 ## Step 6. First launch
 
-The first launch downloads the recognition model: about **1.5 GB** for medium and **3 GB** for large. This happens once; after that the model is stored locally in `C:\Users\<name>\.cache\huggingface\hub\`.
+The first launch downloads the recognition model: about **0.25 GB** for the CPU edition (GigaAM), **1.5 GB** for medium and **3 GB** for large. This happens once; after that the model is stored locally in `C:\Users\<name>\.cache\huggingface\hub\`.
 
-A "Downloading Whisper … model" window shows the progress — wait for it to finish. Then a microphone icon appears in the tray (next to the clock): green means ready, red means recording.
+A "Downloading … model" window shows the progress — wait for it to finish. Then a microphone icon appears in the tray (next to the clock): green means ready, red means recording.
 
 The app has no window; it works from the tray. To quit, right-click the mic icon → **Exit**.
 
@@ -133,13 +134,15 @@ Two more things:
 
 ## Troubleshooting
 
-### The tray says "CPU mode (no GPU)"
+### The tray says "GigaAM-v4 (CPU)" or "CPU mode (no GPU)"
 
-The app didn't find an NVIDIA card and is running on the CPU. Not an error, just slower. If you do have a card, check steps 2–3: the driver is probably missing or outdated.
+The first is the normal state of the CPU edition — it always runs on the processor. The second means you started a GPU edition on a machine where it found no NVIDIA card, so it runs the Whisper model on the CPU. In that case download `voicebutton-cpu.exe`, or switch the engine: right-click the tray icon → **Engine** → **GigaAM** (the app restarts). If you do have a card, check steps 2–3: the driver is probably missing or outdated.
 
 ### No text appears, log says "Audio is SILENT"
 
 Recording goes to the wrong microphone. Check that the mic is connected and selected: **Settings → System → Sound → Input**. And that mic access is allowed: **Settings → Privacy & security → Microphone**. A separate case: the default input device is a virtual audio cable (VB-Cable) that is muted — unmute it or pick a real microphone. If the right mic is not the Windows default, name it in `voicebutton.ini` (see `voicebutton.ini.example`).
+
+Any microphone works: the app takes the system default input and adapts to its format (sample rate, channel count) by itself. With several microphones, pick one in the tray: **Microphone**.
 
 ### F9 stops responding after the first dictation
 
@@ -157,7 +160,7 @@ The log lives at `%TEMP%\voicebutton.log` — paste that path into File Explorer
 
 ## Running from source
 
-You'll need Python 3.12, the NVIDIA driver, and the CUDA 12 + cuDNN 9 libraries for GPU mode. Installation is covered in the [faster-whisper GPU section](https://github.com/SYSTRAN/faster-whisper#gpu).
+You'll need Python 3.12. For the GPU editions also the NVIDIA driver and the CUDA 12 + cuDNN 9 libraries. Installation is covered in the [faster-whisper GPU section](https://github.com/SYSTRAN/faster-whisper#gpu). For CPU use (the GigaAM engine) `pip install -r requirements.txt` is enough.
 
 ```bash
 git clone https://github.com/NIKITANDRRR/voicebuttonwindows.git

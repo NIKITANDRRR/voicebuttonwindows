@@ -1,0 +1,128 @@
+"""Unit tests for the pure helpers of voicebutton.py (no audio device needed).
+
+Run with the project venv:
+    .venv\\Scripts\\python.exe tests\\test_units.py      (plain runner)
+    .venv\\Scripts\\python.exe -m pytest tests           (if pytest is installed)
+"""
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import voicebutton as vb  # noqa: E402
+
+
+def test_term_fixes_restore_canonical_spelling():
+    got = vb.apply_term_fixes("метраникс внедрил систему на чцз, км прошёл согласование")
+    assert got == "Метраникс внедрил систему на ЧЦЗ, КМ прошёл согласование"
+
+
+def test_term_fixes_known_mishearings():
+    assert vb.apply_term_fixes("отправь мне тэо по скв до пятницы") == "отправь мне ТЭО по САКВ до пятницы"
+    assert vb.apply_term_fixes("Согласование тфлс в работе") == "Согласование ТФВС в работе"
+
+
+def test_term_fixes_multiword_phrase():
+    assert vb.apply_term_fixes("заказ пг метран на завтра") == "заказ ПГ Метран на завтра"
+
+
+def test_term_fixes_never_touch_word_forms():
+    # no fuzzy matching: a declined form is not a misspelled term
+    assert vb.apply_term_fixes("узнай артикула и артикулов") == "узнай артикула и артикулов"
+    assert vb.apply_term_fixes("метраникса") == "метраникса"
+
+
+def test_term_fixes_empty():
+    assert vb.apply_term_fixes("") == ""
+
+
+def test_parse_term_fixes():
+    assert vb.parse_term_fixes("скв=САКВ, тфлс = ТФВС ; бсд=БСД") == {
+        "скв": "САКВ", "тфлс": "ТФВС", "бсд": "БСД"}
+    assert vb.parse_term_fixes("мусор, =x, a=") == {}
+
+
+def test_join_utterances():
+    assert vb._join_utterances([]) == ""
+    assert vb._join_utterances(["Один"]) == "Один"
+    assert vb._join_utterances(["Согласование в работе", "Мы подняли сервис"]) == \
+        "Согласование в работе. Мы подняли сервис"
+    assert vb._join_utterances(["Готово.", "Потом"]) == "Готово. Потом"
+    assert vb._join_utterances(["Правда?", "Да"]) == "Правда? Да"
+
+
+def test_resample_to_keeps_tone():
+    sr = 48000
+    t = np.arange(sr, dtype=np.float64) / sr
+    tone = np.sin(2 * np.pi * 440 * t).astype(np.float32)  # 440 whole cycles in 1 s
+    out = vb.resample_to(tone, sr)
+    assert len(out) == 16000 and out.dtype == np.float32
+    t2 = np.arange(16000, dtype=np.float64) / 16000
+    assert float(np.max(np.abs(out - np.sin(2 * np.pi * 440 * t2)))) < 0.01
+
+
+def test_resample_to_edge_cases():
+    assert len(vb.resample_to(np.zeros(0, dtype=np.float32), 48000)) == 0
+    same = np.zeros(16, dtype=np.float32)
+    assert vb.resample_to(same, vb.SAMPLE_RATE) is same
+
+
+def test_punctuate_pauses():
+    from types import SimpleNamespace
+
+    def res(tokens, gaps):  # gaps[i] = silence before token i
+        starts, ends, t = [], [], 0.0
+        for i, tok in enumerate(tokens):
+            t += gaps[i]
+            starts.append(t)
+            ends.append(t + 0.2)
+            t += 0.2
+        return SimpleNamespace(text="".join(tokens), tokens=tokens, timestamps=starts, end_timestamps=ends)
+
+    # a 2.5 s pause between utterances -> period + capital
+    got = vb.punctuate_pauses(res(["Согласование", " ТФВС", " в", " работе", " мы", " подняли"],
+                                  [0, .3, .3, .3, 2.5, .3]))
+    assert got == "Согласование ТФВС в работе. Мы подняли"
+    # model already placed a comma: pause after it changes nothing
+    got = vb.punctuate_pauses(res([" придётся", ",", " видимо", " звонить"], [0, .3, 1.4, .3]))
+    assert got == "придётся, видимо звонить"
+    # short pauses are not sentence boundaries
+    got = vb.punctuate_pauses(res([" мы", " подняли", " сервис"], [0, .4, .6]))
+    assert got == "мы подняли сервис"
+    # nothing to align -> raw text
+    assert vb.punctuate_pauses(SimpleNamespace(text="Привет", tokens=None, timestamps=None,
+                                                end_timestamps=None)) == "Привет"
+
+
+def test_resolve_engine():
+    saved = vb.ENGINE
+    try:
+        vb.ENGINE = "auto"
+        assert vb.resolve_engine("cpu") == "gigaam"
+        assert vb.resolve_engine("cuda") == "whisper"
+        vb.ENGINE = "whisper"
+        assert vb.resolve_engine("cpu") == "whisper"
+        vb.ENGINE = "gigaam"
+        assert vb.resolve_engine("cuda") == "gigaam"
+    finally:
+        vb.ENGINE = saved
+
+
+def test_speech_spans_silence_is_empty():
+    # Silero VAD (bundled with faster-whisper) finds no speech in pure silence,
+    # so GigaAM never sees it and cannot invent words there
+    assert vb.speech_spans(np.zeros(vb.SAMPLE_RATE * 5, dtype=np.float32)) == []
+
+
+if __name__ == "__main__":
+    failed = 0
+    for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
+        try:
+            fn()
+            print(f"PASS  {name}")
+        except Exception as e:  # noqa: BLE001
+            failed += 1
+            print(f"FAIL  {name}: {e!r}")
+    print(f"\n{failed} failed")
+    sys.exit(1 if failed else 0)
