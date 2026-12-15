@@ -688,50 +688,289 @@ def load_model_with_ui(model_size, device, compute_type, download_root):
 
 # ── GigaAM engine loading ────────────────────────────────
 
+def _gigaam_spec(model_name):
+    """(repo_id, file patterns for GIGAAM_QUANT) from onnx-asr model specs."""
+    from onnx_asr.model_specs import create_asr_resolver
+    resolver = create_asr_resolver(model_name)
+    repo_id = resolver.repo_id or ""
+    patterns = list(resolver.model_spec.file_patterns(GIGAAM_QUANT).values())
+    return repo_id, patterns
+
+
+def _gigaam_cache_root():
+    return MODEL_CACHE_DIR or os.path.join(os.path.expanduser("~"), ".cache", "voicebutton")
+
+
 def gigaam_dir(model_name):
-    """MODEL_CACHE_DIR subfolder for the GigaAM model; None = HF default cache."""
+    """MODEL_CACHE_DIR subfolder for the GigaAM model; None = default cache."""
     return os.path.join(MODEL_CACHE_DIR, model_name) if MODEL_CACHE_DIR else None
 
 
-def is_gigaam_cached(model_name):
-    """True when the GigaAM model files are already local."""
+def _dir_has_gigaam(path, patterns):
     try:
-        from onnx_asr.model_specs import create_asr_resolver
-        create_asr_resolver(model_name, local_dir=gigaam_dir(model_name)).resolve_model(
-            quantization=GIGAAM_QUANT)
-        return True
+        names = os.listdir(path)
     except Exception:
         return False
+    if "config.json" not in names:
+        return False
+    import fnmatch
+    return all(any(fnmatch.fnmatch(n, pat) for n in names) for pat in patterns)
 
 
-def _load_gigaam(model_name):
-    """onnxruntime CPU session for the GigaAM model (downloads it on first run)."""
+def _find_gigaam_local(model_name):
+    """Directory with all GigaAM files for GIGAAM_QUANT, or None (no network).
+    Checks MODEL_CACHE_DIR, our own cache dir and the HuggingFace hub cache."""
+    try:
+        repo_id, patterns = _gigaam_spec(model_name)
+    except Exception:
+        return None
+    cands = []
+    if MODEL_CACHE_DIR and gigaam_dir(model_name):
+        cands.append(gigaam_dir(model_name))
+    cands.append(os.path.join(_gigaam_cache_root(), model_name))
+    hub = os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "hub",
+                       "models--" + repo_id.replace("/", "--"), "snapshots")
+    try:
+        cands += [os.path.join(hub, n) for n in sorted(os.listdir(hub))]
+    except Exception:
+        pass
+    for d in cands:
+        if os.path.isdir(d) and _dir_has_gigaam(d, patterns):
+            return d
+    return None
+
+
+def is_gigaam_cached(model_name):
+    """True when the GigaAM model files are already local (no network call)."""
+    return _find_gigaam_local(model_name) is not None
+
+
+def _urlopen(req, timeout=30):
+    """urlopen with a truststore fallback for a stale/broken SSL_CERT_FILE."""
+    import urllib.request
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except Exception as e:
+        if "CERTIFICATE_VERIFY_FAILED" in str(e):
+            try:
+                import ssl
+                import truststore
+                ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+            except Exception:
+                pass
+        raise
+
+
+def _download_gigaam_files(model_name, target_dir, progress_cb):
+    """Download the GigaAM files directly from HuggingFace over HTTPS (no xet,
+    no HF cache) with progress callbacks; resumes .part files and verifies
+    sizes against the repo tree metadata."""
+    import fnmatch
+    import time as _time
+    import urllib.parse
+    import urllib.request
+
+    repo_id, patterns = _gigaam_spec(model_name)
+    tree_url = f"https://huggingface.co/api/models/{repo_id}/tree/main?recursive=true"
+    progress_cb({"phase": "meta", "done": 0, "total": 0})
+    with _urlopen(urllib.request.Request(tree_url, headers={"User-Agent": "VoiceButton/1.0"}),
+                  timeout=20) as r:
+        tree = json.loads(r.read().decode("utf-8"))
+    wanted = []
+    for e in tree:
+        p, sz = e.get("path", ""), e.get("size")
+        if not p or sz is None:
+            continue
+        if p in ("config.json", "config.yaml") or any(fnmatch.fnmatch(p, pat) for pat in patterns):
+            wanted.append((p, int(sz)))
+    wanted.sort(key=lambda t: (0 if t[0].endswith(".json") else 1 if t[0].endswith(".txt") else 2, t[0]))
+    if not any(p == "config.json" for p, _ in wanted):
+        raise RuntimeError(f"repo {repo_id}: config.json not found for {model_name}")
+    os.makedirs(target_dir, exist_ok=True)
+    total = sum(sz for _, sz in wanted)
+    completed = 0
+    for idx, (path, size) in enumerate(wanted):
+        dest = os.path.join(target_dir, path)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if os.path.isfile(dest) and os.path.getsize(dest) == size:
+            completed += size
+            progress_cb({"phase": "download", "done": completed, "total": total,
+                         "file": path, "file_i": idx + 1, "files_n": len(wanted)})
+            continue
+        part = dest + ".part"
+        have = os.path.getsize(part) if os.path.isfile(part) else 0
+        if have > size:
+            have = 0
+        url = f"https://huggingface.co/{repo_id}/resolve/main/{urllib.parse.quote(path)}"
+        headers = {"User-Agent": "VoiceButton/1.0"}
+        if have:
+            headers["Range"] = f"bytes={have}-"
+        try:
+            resp = _urlopen(urllib.request.Request(url, headers=headers), timeout=30)
+        except Exception:
+            if have:
+                have = 0
+                resp = _urlopen(urllib.request.Request(url, headers={"User-Agent": "VoiceButton/1.0"}), timeout=30)
+            else:
+                raise
+        with resp:
+            status = getattr(resp, "status", 200) or 200
+            if status == 206 and have:
+                mode = "ab"
+            else:
+                mode = "wb"
+                have = 0
+            last = 0.0
+            progress_cb({"phase": "download", "done": completed + have, "total": total,
+                         "file": path, "file_i": idx + 1, "files_n": len(wanted)})
+            with open(part, mode) as f:
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    have += len(chunk)
+                    now = _time.time()
+                    if now - last >= 0.25:
+                        last = now
+                        progress_cb({"phase": "download", "done": completed + have,
+                                     "total": total, "file": path,
+                                     "file_i": idx + 1, "files_n": len(wanted)})
+        if have != size:
+            raise RuntimeError(f"{path}: downloaded {have} of {size} bytes")
+        os.replace(part, dest)
+        completed += size
+        progress_cb({"phase": "download", "done": completed, "total": total,
+                     "file": path, "file_i": idx + 1, "files_n": len(wanted)})
+
+
+def download_gigaam_with_ui(model_name, label, target_dir):
+    """Show a determinate progress window and download the model.
+    Returns (True, None) or (False, error_text)."""
+    import queue
+    import tkinter as tk
+    from tkinter import ttk
+
+    root = tk.Tk()
+    root.title("VoiceButton")
+    root.geometry("460x205")
+    root.resizable(False, False)
+    root.update_idletasks()
+    x = (root.winfo_screenwidth() - 460) // 2
+    y = (root.winfo_screenheight() - 205) // 2
+    root.geometry(f"+{x}+{y}")
+    root.protocol("WM_DELETE_WINDOW", lambda: None)
+
+    tk.Label(root, text=f"Downloading {label} model",
+             font=("Segoe UI", 12, "bold")).pack(pady=(18, 4))
+    lbl_main = tk.Label(root, text="Connecting to huggingface.co...", font=("Segoe UI", 10))
+    lbl_main.pack(pady=(0, 10))
+    bar = ttk.Progressbar(root, orient="horizontal", length=400,
+                          mode="determinate", maximum=100.0)
+    bar.pack(pady=(0, 8))
+    lbl_detail = tk.Label(root, text="", font=("Segoe UI", 9), fg="gray")
+    lbl_detail.pack(pady=(0, 2))
+    tk.Label(root, text="First run only — the model is ~0.25 GB and is saved for future runs.",
+             font=("Segoe UI", 8), fg="gray").pack()
+
+    q = queue.Queue()
+    result = {"ok": False, "error": None}
+    ui = {"start": time.time(), "last_update": time.time(),
+          "sample_t": time.time(), "sample_bytes": 0, "speed": 0.0}
+
+    def _worker():
+        try:
+            _download_gigaam_files(model_name, target_dir, lambda st: q.put(("progress", st)))
+            q.put(("done", None))
+        except Exception as e:
+            log.exception("GigaAM download failed")
+            q.put(("error", str(e)))
+
+    def _mb(n):
+        return f"{n / 1048576:.1f} MB"
+
+    def _poll():
+        now = time.time()
+        try:
+            while True:
+                kind, payload = q.get_nowait()
+                if kind == "progress":
+                    ui["last_update"] = now
+                    st = payload
+                    if st.get("phase") == "download":
+                        done, total = st.get("done", 0), st.get("total", 0)
+                        pct = (100.0 * done / total) if total else 0.0
+                        bar["value"] = pct
+                        dt = now - ui["sample_t"]
+                        if dt >= 1.0:
+                            ui["speed"] = (done - ui["sample_bytes"]) / dt
+                            ui["sample_t"], ui["sample_bytes"] = now, done
+                        sp = f" · {ui['speed'] / 1048576:.1f} MB/s" if ui["speed"] > 0 else ""
+                        lbl_main.config(text=f"{_mb(done)} / {_mb(total)} ({pct:.0f}%){sp}")
+                        lbl_detail.config(
+                            text=f"File {st.get('file_i', 0)}/{st.get('files_n', 0)}: "
+                                 f"{os.path.basename(st.get('file', ''))} · elapsed {int(now - ui['start'])} s")
+                elif kind == "done":
+                    result["ok"] = True
+                    root.after(0, root.destroy)
+                    return
+                elif kind == "error":
+                    result["error"] = payload
+                    root.after(0, root.destroy)
+                    return
+        except queue.Empty:
+            pass
+        idle = now - ui["last_update"]
+        if idle > 10:
+            lbl_main.config(text=f"No data for {int(idle)} s — check network/proxy")
+        root.after(150, _poll)
+
+    threading.Thread(target=_worker, daemon=True).start()
+    root.after(150, _poll)
+    root.mainloop()
+    return result["ok"], result["error"]
+
+
+def _load_gigaam(model_name, local_dir=None):
+    """onnxruntime CPU session for the GigaAM model."""
     import onnxruntime as rt
     import onnx_asr
     so = rt.SessionOptions()
     so.log_severity_level = 3  # no ORT warnings in a windowed tray app
     so.inter_op_num_threads = 1
     kwargs = dict(quantization=GIGAAM_QUANT, sess_options=so)
-    if gigaam_dir(model_name):
-        kwargs["path"] = gigaam_dir(model_name)
+    local_dir = local_dir or _find_gigaam_local(model_name)
+    if local_dir:
+        kwargs["path"] = local_dir
     return onnx_asr.load_model(model_name, **kwargs)
 
 
 def load_gigaam_with_ui(model_name):
-    """Load GigaAM with the loading window. Error dialog + sys.exit(1) on failure."""
+    """Load GigaAM (with progress download / loading window).
+    Error dialog + sys.exit(1) on failure."""
     label = model_name.split("-e2e")[0].replace("gigaam", "GigaAM")
-    size_gb = MODEL_DOWNLOAD_GB.get(model_name)
-    downloading = not is_gigaam_cached(model_name)
-    if downloading:
-        log.info(f"First run — downloading {model_name} (~{size_gb} GB)...")
+    local = _find_gigaam_local(model_name)
+    if not local:
+        target = os.path.join(_gigaam_cache_root(), model_name)
+        log.info(f"First run — downloading {model_name} to {target}...")
+        ok, err = download_gigaam_with_ui(model_name, label, target)
+        if not ok:
+            log.error(f"GigaAM download failed: {err}")
+            show_error_dialog("VoiceButton — Download failed",
+                              f"Could not download {label}:\n{err}\n\n"
+                              f"Check network/proxy access to huggingface.co.\nLog: {LOG_FILE}")
+            sys.exit(1)
+        local = target
+        log.info(f"Model downloaded to {local}")
     else:
-        log.info(f"Loading cached model '{model_name}'...")
-    win = show_loading_window(model_name, downloading, engine="", label=label)
+        log.info(f"Loading cached model '{model_name}' from {local}...")
+    win = show_loading_window(model_name, False, engine="", label=label)
     result = {"model": None, "error": None}
 
     def _load():
         try:
-            result["model"] = _load_gigaam(model_name)
+            result["model"] = _load_gigaam(model_name, local)
         except Exception as e:
             result["error"] = e
             log.error(f"GigaAM load error: {e}")
@@ -1003,16 +1242,32 @@ def main():
                 rates.append(r)
         return rates
 
+    def close_stream():
+        """Release the mic between recordings. WDM-KS capture on this laptop is
+        exclusive: holding the stream while idle blocked Bitrix/other apps from
+        the headset. Opening on press and closing after stop keeps us good
+        neighbours; WDM-KS reopen after a clean close works (tested cycles)."""
+        s = stream_ref.get("stream")
+        stream_ref["stream"] = None
+        mic_state["ok"] = False
+        if s is not None:
+            for action in ("stop", "close"):
+                try:
+                    getattr(s, action)()
+                except Exception:
+                    pass
+
     def ensure_stream():
         """(Re)open the input stream on the best mic available RIGHT NOW.
 
-        Called at startup and before each recording start. The preferred mic
-        (ini [audio] mic, substring) is matched across ALL its host-API
-        endpoints and every endpoint is ranked WDM-KS -> WASAPI -> DirectSound
-        -> MME (on this machine only WDM-KS capture actually opens: MME gives
-        error 11, DirectSound and WASAPI both refuse). Falls back to the system
-        default, then any other real input device. If nothing opens, the app
-        stays alive with a tray hint. Never raises. True = working stream.
+        Called before each recording start only (the stream is released after
+        every dictation, so idle VoiceButton does not occupy the mic). The
+        preferred mic (ini [audio] mic, substring) is matched across ALL its
+        host-API endpoints and every endpoint is ranked WDM-KS -> WASAPI ->
+        DirectSound -> MME (on this machine only WDM-KS capture actually opens:
+        MME gives error 11, DirectSound and WASAPI both refuse). Falls back to
+        the system default, then any other real input device. If nothing opens,
+        the app stays alive with a tray hint. Never raises. True = working stream.
         """
         def _api_prio(idx):
             try:
@@ -1068,6 +1323,13 @@ def main():
 
         cur = stream_ref["stream"]
         cur_alive = cur is not None and mic_state["ok"] and getattr(cur, "active", True)
+        if cur is not None and not cur_alive:
+            try:
+                cur.close()
+            except Exception:
+                pass
+            stream_ref["stream"] = None
+            cur = None
         # reuse the open stream only if it is still alive AND still satisfies
         # the current preference (match by name — indices shift on replug)
         if cur_alive:
@@ -1143,10 +1405,14 @@ def main():
                     mic_state["from_pref"] = any(dev == p[0] for p in pref)
                 if mic_state["is_default"]:
                     log.info(f"Mic: system default input #{mic_state['dev']} ({mic_state['name']})")
-                elif rate != SAMPLE_RATE:
-                    log.info(f"Audio stream opened: {name} @ {rate} Hz (native, will resample)")
                 else:
-                    log.info(f"Audio stream opened: {name} @ {rate} Hz")
+                    if pref and not any(dev == p[0] for p in pref):
+                        log.warning(f"Preferred mic '{MIC_DEVICE}' is busy/unavailable "
+                                    f"(probably held by another app) — using fallback: {name}")
+                    if rate != SAMPLE_RATE:
+                        log.info(f"Audio stream opened: {name} @ {rate} Hz (native, will resample)")
+                    else:
+                        log.info(f"Audio stream opened: {name} @ {rate} Hz")
                 return True
 
         # Nothing opened. If we still HOLD a live stream, keep using it: an
@@ -1171,6 +1437,7 @@ def main():
         recording["active"] = False
         overlay["visible"] = False
         play_beep(440, 0.15, "stop")
+        close_stream()  # release the mic immediately — other apps can use it
         set_tray(False, "Transcribing...")
         log.info("Transcribing...")
 
@@ -1406,10 +1673,11 @@ def main():
     if OVERLAY_ENABLED:
         threading.Thread(target=_run_overlay, daemon=True).start()
 
-    # ── Start audio stream ──────────────────────────────────
-    # Opens the best mic available right now; re-checked before every
-    # recording (see ensure_stream). Failure here does NOT kill the app.
-    ensure_stream()
+    # ── Mic opens on demand ─────────────────────────────────
+    # Do NOT keep a stream open at startup: WDM-KS capture is exclusive and an
+    # idle VoiceButton would block Bitrix/other apps from the microphone.
+    # ensure_stream() opens the best mic on each F9 press; stop_and_transcribe
+    # closes it again.
 
     # Bind hotkeys — wrapped so an exception in a hook callback (which runs
     # in the keyboard listener thread and would otherwise be silently swallowed)
@@ -1460,13 +1728,14 @@ def main():
             flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
             if getattr(sys, "frozen", False):
                 cmd = [sys.executable]
+                app_dir = os.path.dirname(os.path.abspath(sys.executable))
             else:
                 # Running as a .py script (pythonw voicebutton.py): relaunch the
                 # SAME script. A bare [sys.executable] starts an empty interpreter
                 # that exits instantly, so the app would just vanish on restart.
                 cmd = [sys.executable, os.path.abspath(__file__)]
-            subprocess.Popen(cmd, creationflags=flags,
-                             cwd=os.path.dirname(os.path.abspath(__file__)))
+                app_dir = os.path.dirname(os.path.abspath(__file__))
+            subprocess.Popen(cmd, creationflags=flags, cwd=app_dir)
         except Exception as e:
             log.error(f"Restart failed: {e} — change applies on next manual start")
             return False
