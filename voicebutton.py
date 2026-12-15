@@ -23,6 +23,11 @@ import numpy as np
 
 # ── Config ──────────────────────────────────────────────
 MODEL_SIZE = "medium"       # tiny/base/small/medium/large-v2/large-v3
+# Recognition engine. "auto": GigaAM on a machine without NVIDIA, Whisper on
+# CUDA. "gigaam" / "whisper" force one (the CPU release is built with gigaam).
+ENGINE = "auto"
+GIGAAM_MODEL = "gigaam-v4-e2e-rnnt"  # onnx-asr model: Russian + English, punctuation built in
+GIGAAM_QUANT = "int8"       # int8 (~255 MB)
 DEVICE = "auto"             # "auto" (detect GPU), "cuda" or "cpu"
 COMPUTE_TYPE = "auto"       # "auto" (float16 on GPU, int8 on CPU) or explicit
 SAMPLE_RATE = 16000         # whisper expects 16kHz
@@ -44,7 +49,14 @@ INITIAL_PROMPT = "Привет, как дела? Это пример текст�
 
 # Domain terms the recognizer tends to mangle (company names, jargon).
 # Appended to the initial prompt — fixes e.g. "Metronics" for "Метраникс".
-VOCABULARY = ["Метраникс", "Метран", "ПГ Метран", "КМ", "ЧЗ", "ТФВС", "САКВ", "САК", "ФИО", "артикул"]
+VOCABULARY = ["Метраникс", "Метран", "ПГ Метран", "КМ", "ЧЗ", "ЧЦЗ", "ТЭО", "ТФВС", "САКВ", "САК", "ФИО", "артикул"]
+
+# Known mishearings of domain terms, repaired after GigaAM transcription.
+# Keys are lowercase; extend via ini [prompt] fix = wrong=Right, ...
+TERM_FIXES = {
+    "скв": "САКВ", "сакаве": "САКВ",
+    "тфлс": "ТФВС", "тфс": "ТФВС",
+}
 
 LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton.log")
 LOG_MAX_BYTES = 1_048_576  # 1 MB per file
@@ -68,6 +80,7 @@ MODEL_DOWNLOAD_GB = {
     "medium": 1.5,
     "large-v2": 3.0,
     "large-v3": 3.0,
+    "gigaam-v4-e2e-rnnt": 0.26,
 }
 # Where to store downloaded models. None = HuggingFace default:
 #   Windows: C:\Users\<user>\.cache\huggingface\hub\
@@ -101,6 +114,7 @@ CONFIG_FILE = Path(
 
 def _load_config_file():
     global MODEL_SIZE, DEVICE, COMPUTE_TYPE, BEAM_SIZE, LANGUAGE, MIC_DEVICE
+    global ENGINE, GIGAAM_MODEL, TERM_FIXES
     global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
     global SOUND_FEEDBACK, OVERLAY_ENABLED, BEEP_START, BEEP_STOP
 
@@ -116,6 +130,12 @@ def _load_config_file():
     MODEL_SIZE = parser.get("model", "size", fallback=MODEL_SIZE)
     DEVICE = parser.get("model", "device", fallback=DEVICE).lower()
     COMPUTE_TYPE = parser.get("model", "compute", fallback=COMPUTE_TYPE).lower()
+    _engine = parser.get("model", "engine", fallback=ENGINE).strip().lower()
+    if _engine in ("auto", "gigaam", "whisper"):
+        ENGINE = _engine
+    else:
+        log.warning(f"Unknown engine '{_engine}' in {CONFIG_FILE} — keeping '{ENGINE}'")
+    GIGAAM_MODEL = parser.get("model", "gigaam", fallback=GIGAAM_MODEL).strip() or GIGAAM_MODEL
     BEAM_SIZE = parser.getint("model", "beam", fallback=BEAM_SIZE)
     _lang = parser.get("model", "language", fallback=LANGUAGE).strip().lower()
     LANGUAGE = None if _lang in ("", "auto") else _lang
@@ -141,13 +161,13 @@ def _load_config_file():
     _terms = parser.get("prompt", "terms", fallback="").strip()
     if _terms:
         VOCABULARY = [t.strip() for t in _terms.split(",") if t.strip()]
+    _fix = parser.get("prompt", "fix", fallback="").strip()
+    if _fix:
+        TERM_FIXES = {**TERM_FIXES, **parse_term_fixes(_fix)}
 
     _cache = parser.get("model", "cache_dir", fallback="").strip()
     if _cache:
         MODEL_CACHE_DIR = _cache
-
-
-_load_config_file()
 
 
 def build_initial_prompt():
@@ -156,6 +176,167 @@ def build_initial_prompt():
     if VOCABULARY:
         prompt += " Термины: " + ", ".join(VOCABULARY) + "."
     return prompt
+
+
+# ── Domain term repair (GigaAM engine) ──────────────────
+
+def _norm_word(word):
+    return word.strip().lower().replace("ё", "е")
+
+
+def parse_term_fixes(spec):
+    """'скв=САКВ, тфлс=ТФВС' -> {'скв': 'САКВ', 'тфлс': 'ТФВС'} (ini [prompt] fix)."""
+    fixes = {}
+    for part in spec.replace(";", ",").split(","):
+        wrong, sep, right = part.strip().partition("=")
+        if sep and wrong.strip() and right.strip():
+            fixes[_norm_word(wrong)] = right.strip()
+        elif part.strip():
+            log.warning(f"Term fix ignored (expected 'misheard=correct'): {part.strip()}")
+    return fixes
+
+
+import re as _re
+
+_WORD_SPLIT = _re.compile(r"([а-яёА-ЯЁa-zA-Z0-9]+)")
+
+
+def apply_term_fixes(text):
+    """Restore domain terms in a transcription (exact matches only, no fuzzy)."""
+    if not text:
+        return text
+    for term in VOCABULARY:
+        if " " in term.strip():
+            text = _re.sub(r"(?<!\w)" + _re.escape(term.strip()) + r"(?!\w)",
+                           lambda _match, canon=term: canon, text, flags=_re.IGNORECASE)
+    canon = {_norm_word(t): t for t in VOCABULARY if " " not in t.strip()}
+    return "".join(TERM_FIXES.get(_norm_word(tok)) or canon.get(_norm_word(tok)) or tok
+                   for tok in _WORD_SPLIT.split(text) if tok)
+
+
+# ── Speech segmentation for GigaAM ──────────────────────
+
+def speech_spans(audio, min_silence_ms=3000):
+    """Speech spans [(start, end), ...] in samples, from Silero VAD (shipped
+    with faster-whisper). GigaAM invents words on pure silence, so silence
+    never reaches the model. Only pauses >= 3 s split: GigaAM keeps a whole
+    thought in context and rides out thinking pauses."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    return [(s["start"], s["end"]) for s in get_speech_timestamps(
+        audio, VadOptions(min_silence_duration_ms=min_silence_ms,
+                          min_speech_duration_ms=300, speech_pad_ms=150))]
+
+
+def _join_utterances(parts):
+    """Join utterances split at pauses; a sentence boundary gets a period."""
+    if not parts:
+        return ""
+    text = parts[0]
+    for part in parts[1:]:
+        text += (" " if text[-1] in ".!?…" else ". ") + part
+    return text
+
+
+PAUSE_S = 1.0
+_PUNCT_NEXT = ",.;:!?…"
+
+
+def _capitalize_token(token):
+    """' мы' -> ' Мы' (GigaAM tokens are char-level with a leading space)."""
+    for i, ch in enumerate(token):
+        if ch.isalpha():
+            return token[:i] + ch.upper() + token[i + 1:]
+    return token
+
+
+def punctuate_pauses(result, min_pause_s=PAUSE_S):
+    """Put sentence breaks where the speaker actually stopped (token timestamps)."""
+    tokens, starts, ends = result.tokens, result.timestamps, result.end_timestamps
+    text = result.text or ""
+    if not tokens or not starts or not ends:
+        return text.strip()
+    out = []
+    pending_cap = False
+    for i, token in enumerate(tokens):
+        if (i > 0 and starts[i] is not None and ends[i - 1] is not None
+                and starts[i] - ends[i - 1] >= min_pause_s
+                and "".join(out).rstrip()[-1:].isalnum()
+                and token.lstrip()[:1] not in _PUNCT_NEXT):
+            out.append(".")
+            pending_cap = True
+        if pending_cap:
+            capitalized = _capitalize_token(token)
+            pending_cap = not capitalized.strip()
+            token = capitalized
+        out.append(token)
+    return "".join(out).strip()
+
+
+# ── Recognition engines ─────────────────────────────────
+
+class WhisperEngine:
+    """faster-whisper: CUDA (int8_float16) or CPU (int8), any language."""
+
+    kind = "whisper"
+
+    def __init__(self, model):
+        self.model = model
+
+    def describe(self):
+        return f"Whisper {MODEL_SIZE}"
+
+    def warmup(self):
+        # faster-whisper is LAZY — iterate the generator to force a forward pass.
+        segments, _ = self.model.transcribe(
+            np.zeros(SAMPLE_RATE, dtype=np.float32),
+            language=LANGUAGE, beam_size=1, vad_filter=False)
+        for _ in segments:
+            pass
+
+    def transcribe(self, audio):
+        segments, _ = self.model.transcribe(
+            audio,
+            language=LANGUAGE,
+            beam_size=BEAM_SIZE,
+            vad_filter=True,
+            initial_prompt=build_initial_prompt(),
+            vad_parameters=dict(
+                min_silence_duration_ms=300,
+                speech_pad_ms=200,
+            ),
+        )
+        return " ".join(seg.text.strip() for seg in segments).strip()
+
+
+class GigaAMEngine:
+    """GigaAM via onnxruntime on CPU: Russian + English, punctuation built in."""
+
+    kind = "gigaam"
+
+    def __init__(self, model):
+        self.model = model
+        self.model_ts = model.with_timestamps()  # same sessions, token timestamps
+
+    def describe(self):
+        return GIGAAM_MODEL.split("-e2e")[0].replace("gigaam", "GigaAM")
+
+    def warmup(self):
+        self.model.recognize(np.zeros(SAMPLE_RATE, dtype=np.float32), sample_rate=SAMPLE_RATE)
+
+    def transcribe(self, audio):
+        parts = [punctuate_pauses(self.model_ts.recognize(audio[s:e], sample_rate=SAMPLE_RATE))
+                 for s, e in speech_spans(audio)]
+        return apply_term_fixes(_join_utterances([p for p in parts if p]))
+
+
+def resolve_engine(device):
+    """ENGINE 'auto' -> GigaAM on CPU, Whisper on CUDA; explicit value wins."""
+    if ENGINE == "auto":
+        return "gigaam" if device == "cpu" else "whisper"
+    return ENGINE
+
+
+_load_config_file()
 
 
 # ── Helper functions ─────────────────────────────────────
@@ -384,7 +565,7 @@ def show_error_dialog(title, message):
     root.destroy()
 
 
-def show_loading_window(model_size, downloading):
+def show_loading_window(model_size, downloading, engine="Whisper"):
     """Show a centered loading window with indeterminate progress bar.
 
     Returns the tk.Tk root. Caller destroys it when done.
@@ -403,12 +584,13 @@ def show_loading_window(model_size, downloading):
     y = (root.winfo_screenheight() - 170) // 2
     root.geometry(f"+{x}+{y}")
 
+    eng = f"{engine} " if engine else ""
     if downloading:
         dl_gb = MODEL_DOWNLOAD_GB.get(model_size, "?")
-        line1 = f"Downloading Whisper {model_size} model (~{dl_gb} GB)"
+        line1 = f"Downloading {eng}{model_size} model (~{dl_gb} GB)"
         line2 = "First run only — please wait."
     else:
-        line1 = f"Loading Whisper {model_size} model..."
+        line1 = f"Loading {eng}{model_size} model..."
         line2 = ""
 
     lbl1 = tk.Label(root, text=line1, font=("Segoe UI", 12, "bold"))
@@ -495,6 +677,68 @@ def load_model_with_ui(model_size, device, compute_type, download_root):
     return result["model"]
 
 
+# ── GigaAM engine loading ────────────────────────────────
+
+def gigaam_dir(model_name):
+    """MODEL_CACHE_DIR subfolder for the GigaAM model; None = HF default cache."""
+    return os.path.join(MODEL_CACHE_DIR, model_name) if MODEL_CACHE_DIR else None
+
+
+def is_gigaam_cached(model_name):
+    """True when the GigaAM model files are already local."""
+    try:
+        from onnx_asr.model_specs import create_asr_resolver
+        create_asr_resolver(model_name, local_dir=gigaam_dir(model_name)).resolve_model(
+            quantization=GIGAAM_QUANT)
+        return True
+    except Exception:
+        return False
+
+
+def _load_gigaam(model_name):
+    """onnxruntime CPU session for the GigaAM model (downloads it on first run)."""
+    import onnxruntime as rt
+    import onnx_asr
+    so = rt.SessionOptions()
+    so.log_severity_level = 3  # no ORT warnings in a windowed tray app
+    so.inter_op_num_threads = 1
+    kwargs = dict(quantization=GIGAAM_QUANT, sess_options=so)
+    if gigaam_dir(model_name):
+        kwargs["path"] = gigaam_dir(model_name)
+    return onnx_asr.load_model(model_name, **kwargs)
+
+
+def load_gigaam_with_ui(model_name):
+    """Load GigaAM with the loading window. Error dialog + sys.exit(1) on failure."""
+    label = model_name.replace("gigaam", "GigaAM")
+    size_gb = MODEL_DOWNLOAD_GB.get(model_name)
+    downloading = not is_gigaam_cached(model_name)
+    if downloading:
+        log.info(f"First run — downloading {model_name} (~{size_gb} GB)...")
+    else:
+        log.info(f"Loading cached model '{model_name}'...")
+    win = show_loading_window(label, downloading, engine="")
+    result = {"model": None, "error": None}
+
+    def _load():
+        try:
+            result["model"] = _load_gigaam(model_name)
+        except Exception as e:
+            result["error"] = e
+            log.error(f"GigaAM load error: {e}")
+        finally:
+            win.after(0, win.destroy)
+
+    threading.Thread(target=_load, daemon=True).start()
+    win.mainloop()
+    if result["error"] is not None:
+        show_error_dialog("VoiceButton — Error",
+                          f"Failed to load {model_name}:\n{result['error']}")
+        sys.exit(1)
+    log.info("Model loaded.")
+    return result["model"]
+
+
 def acquire_single_instance_lock():
     """True if we are the only VoiceButton instance. False if one is already
     running (a second copy would double-hook hotkeys and paste every dictation
@@ -562,35 +806,33 @@ def main():
     else:
         compute_type = COMPUTE_TYPE
 
-    # First run on a new machine: pick a model BEFORE the default one
-    # downloads (fresh machine, nothing cached, nothing chosen in ini yet).
-    if not is_model_cached(MODEL_SIZE) and not _ini_has_model_size():
-        log.info("First run: showing model chooser (nothing cached, no ini choice).")
-        chosen = show_model_chooser()
-        if chosen:
-            MODEL_SIZE = chosen
-            try:
-                _save_ini_setting("model", "size", chosen)
-            except Exception as e:
-                log.warning(f"Could not save model choice to ini: {e}")
-
-    # Load model (with VRAM check + loading window)
-    model = load_model_with_ui(MODEL_SIZE, device, compute_type, MODEL_CACHE_DIR)
+    # Choose and load the engine. GigaAM on CPU (unless forced to Whisper);
+    # Whisper on CUDA (or when forced via [model] engine = whisper).
+    engine_kind = resolve_engine(device)
+    if engine_kind == "whisper":
+        # First run on a new machine: pick a model BEFORE the default one
+        # downloads (fresh machine, nothing cached, nothing chosen in ini yet).
+        if not is_model_cached(MODEL_SIZE) and not _ini_has_model_size():
+            log.info("First run: showing model chooser (nothing cached, no ini choice).")
+            chosen = show_model_chooser()
+            if chosen:
+                MODEL_SIZE = chosen
+                try:
+                    _save_ini_setting("model", "size", chosen)
+                except Exception as e:
+                    log.warning(f"Could not save model choice to ini: {e}")
+        # Load model (with VRAM check + loading window)
+        model = load_model_with_ui(MODEL_SIZE, device, compute_type, MODEL_CACHE_DIR)
+        engine = WhisperEngine(model)
+    else:
+        engine = GigaAMEngine(load_gigaam_with_ui(GIGAAM_MODEL))
 
     # Warm up so the first real dictation is not slow (first transcribe
     # triggers CUDA kernel init / lazy loading — used to cost ~10s).
-    # NOTE: faster-whisper is LAZY — model.transcribe() returns a generator;
-    # the encoder/decoder (and CUDA kernel init) only run when the generator
-    # is iterated. Without the loop below this "warmup" took 0.0s and warmed
-    # nothing (bug: it also masked the missing-cuBLAS crash until first F9).
     try:
         t0 = time.time()
-        segments, _ = model.transcribe(
-            np.zeros(SAMPLE_RATE, dtype=np.float32),
-            language=LANGUAGE, beam_size=1, vad_filter=False)
-        for _ in segments:  # consume the generator -> force a GPU forward pass
-            pass
-        log.info(f"Model warmed up in {time.time() - t0:.1f}s")
+        engine.warmup()
+        log.info(f"Engine {engine.describe()} ready, warmed up in {time.time() - t0:.1f}s")
     except Exception as e:
         log.error(f"Warmup failed: {e}")
 
@@ -879,19 +1121,7 @@ def main():
                 set_tray(False, "Ready")
                 return
 
-            segments, info = model.transcribe(
-                audio,
-                language=LANGUAGE,
-                beam_size=BEAM_SIZE,
-                vad_filter=True,
-                initial_prompt=build_initial_prompt(),
-                vad_parameters=dict(
-                    min_silence_duration_ms=300,
-                    speech_pad_ms=200,
-                ),
-            )
-
-            text = " ".join(seg.text.strip() for seg in segments).strip()
+            text = engine.transcribe(audio)
             log.info(f">> {text}")
 
             if text:
@@ -1293,6 +1523,21 @@ def main():
             else:
                 items.append(pystray.MenuItem(name[:48], _make_ini_switch("audio", "mic", name)))
         return items
+
+    def build_engine_menu():
+        """Items for the Engine submenu (switch saves to ini and restarts)."""
+        items = [
+            pystray.MenuItem(f"Current: {engine.describe()} ({device})", None, enabled=False),
+            pystray.Menu.SEPARATOR,
+        ]
+        for kind, label in (("gigaam", "GigaAM-v4 (CPU)"),
+                            ("whisper", f"Whisper {MODEL_SIZE}")):
+            if engine.kind == kind:
+                items.append(pystray.MenuItem(label + "  (current)", None, enabled=False))
+            else:
+                items.append(pystray.MenuItem(label, _make_ini_switch("model", "engine", kind)))
+        return items
+
     def build_menu():
         items = [
             pystray.MenuItem("VoiceButton", None, enabled=False),
@@ -1307,8 +1552,10 @@ def main():
                 sub.append(pystray.MenuItem(label, _make_history_paster(len(history["items"]) - 1 - pos)))
             items.append(pystray.MenuItem("History", pystray.Menu(*sub)))
             items.append(pystray.Menu.SEPARATOR)
+        items.append(pystray.MenuItem("Engine", pystray.Menu(*build_engine_menu())))
+        if engine.kind == "whisper":  # Whisper model picker; GigaAM has one model
+            items.append(pystray.MenuItem("Model", pystray.Menu(*build_model_menu())))
         items += [
-            pystray.MenuItem("Model", pystray.Menu(*build_model_menu())),
             pystray.MenuItem("Microphone", pystray.Menu(*build_mic_menu())),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Beeps", pystray.Menu(*build_beep_menu())),
@@ -1328,7 +1575,9 @@ def main():
                 log.warning(f"History menu update failed: {e}")
 
     tooltip = "VoiceButton — Ready"
-    if cpu_nag:
+    if engine.kind == "gigaam":
+        tooltip = f"VoiceButton — {engine.describe()} (CPU)"
+    elif cpu_nag:
         tooltip = "VoiceButton — CPU mode (no GPU)"
 
     icon = pystray.Icon(
