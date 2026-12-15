@@ -4,6 +4,8 @@
 
 **Push-to-talk voice dictation for Windows**
 
+**English** | [Читать по-русски](README.ru.md)
+
 Hold F9 → speak → release → text appears at your cursor.
 
 GigaAM-v4 on any processor, or Whisper on an NVIDIA GPU. Runs as a system tray app.
@@ -37,7 +39,7 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 
 - **Fast on any machine** — the main build runs the [GigaAM-v4](https://github.com/salute-developers/GigaAM) model on the processor: Russian and English with built-in punctuation, Whisper-medium accuracy at a fraction of the wait (see [our tests](#our-tests))
 - **Whisper for NVIDIA GPUs** — the second build runs [faster-whisper](https://github.com/SYSTRAN/faster-whisper) medium on CUDA: any language
-- **Works with every microphone** — the system default input out of the box; endpoints are ranked per host API (WDM-KS → WASAPI → DirectSound → MME), the native rate is used when a device refuses 16 kHz, the mic is released between dictations so other apps are never blocked, hot-plug handled
+- **Works with every microphone** — the system default input out of the box; endpoints are ranked per host API (WDM-KS → WASAPI → DirectSound → MME), the native rate is used when a device refuses 16 kHz, the mic is released between dictations, so an idle VoiceButton never blocks other apps, hot-plug handled
 - **Paste that lands** — transcription and Ctrl+V run off the keyboard-hook thread, so the text reaches the target window even while the model is busy
 - **Russian punctuation** — both engines add commas, periods, and question marks; domain terms (Метраникс, ТФВС, САКВ…) are kept in canonical spelling
 - **System tray app** — no console window; green/red mic icon shows status; engine and model switchable from the tray
