@@ -13,6 +13,7 @@ the script (or next to the exe) — see voicebutton.ini.example.
 
 import sys
 import os
+import json
 import time
 import subprocess
 import threading
@@ -56,6 +57,8 @@ VOCABULARY = ["Метраникс", "Метран", "ПГ Метран", "КМ",
 TERM_FIXES = {
     "скв": "САКВ", "сакаве": "САКВ",
     "тфлс": "ТФВС", "тфс": "ТФВС",
+    "метроникс": "Метраникс", "посаг": "САКВ",
+    "эксел": "Excel", "пиф": "PDF",
 }
 
 LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton.log")
@@ -737,6 +740,74 @@ def load_gigaam_with_ui(model_name):
         sys.exit(1)
     log.info("Model loaded.")
     return result["model"]
+
+
+# ── Headless selftest (frozen build check) ───────────────
+
+def _read_wav16(path):
+    """16-bit PCM WAV -> mono float32 at 16 kHz (selftest input)."""
+    import wave
+    with wave.open(str(path), "rb") as w:
+        if w.getsampwidth() != 2:
+            raise ValueError(f"{path}: expected 16-bit PCM")
+        sr, ch, n = w.getframerate(), w.getnchannels(), w.getnframes()
+        data = np.frombuffer(w.readframes(n), dtype=np.int16)
+    audio = data.astype(np.float32) / 32768.0
+    if ch > 1:
+        audio = audio.reshape(-1, ch).mean(axis=1)
+    return resample_to(audio, sr, SAMPLE_RATE)
+
+
+def run_selftest(wav_paths, engine_override=None, device_override=None):
+    """`voicebutton-cpu.exe --selftest [wav...]` — headless engine check.
+
+    Loads the engine like startup (no windows, tray, hotkeys or single-instance
+    lock, so it also runs while the app is running), transcribes the WAVs or
+    1 s of silence, writes %TEMP%\\voicebutton-selftest.json and returns 0 on
+    success. --engine gigaam|whisper and --device cpu|cuda override the config.
+    """
+    global ENGINE, DEVICE
+    if engine_override:
+        ENGINE = engine_override
+    if device_override:
+        DEVICE = device_override
+    out = Path(tempfile.gettempdir()) / "voicebutton-selftest.json"
+    report = {"config": str(CONFIG_FILE), "ok": False, "results": []}
+    try:
+        device = detect_device()[0] if DEVICE == "auto" else DEVICE
+        kind = resolve_engine(device)
+        if kind == "whisper":
+            from faster_whisper import WhisperModel
+            kwargs = dict(device=device,
+                          compute_type="int8_float16" if device == "cuda" else "int8")
+            if MODEL_CACHE_DIR:
+                kwargs["download_root"] = MODEL_CACHE_DIR
+            eng = WhisperEngine(WhisperModel(MODEL_SIZE, **kwargs))
+        else:
+            eng = GigaAMEngine(_load_gigaam(GIGAAM_MODEL))
+        report.update(engine=eng.describe(), device=device)
+        eng.warmup()
+        clips = [(Path(p).name, _read_wav16(p)) for p in wav_paths]
+        if not clips:
+            clips = [("silence-1s", np.zeros(SAMPLE_RATE, dtype=np.float32))]
+        for name, audio in clips:
+            t0 = time.time()
+            text = eng.transcribe(audio)
+            report["results"].append({"file": name, "dur_s": round(len(audio) / SAMPLE_RATE, 2),
+                                      "time_s": round(time.time() - t0, 3), "text": text})
+        report["ok"] = True
+    except Exception as e:
+        log.exception("Selftest failed")
+        report["error"] = repr(e)
+    text = json.dumps(report, ensure_ascii=False, indent=1)
+    out.write_text(text, encoding="utf-8")
+    if sys.stdout:
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+        print(text + f"\nReport: {out}")
+    return 0 if report["ok"] else 1
 
 
 def acquire_single_instance_lock():
@@ -1592,6 +1663,18 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        args = sys.argv[1:]
+
+        def _opt(flag):
+            i = args.index(flag) if flag in args else -1
+            return args[i + 1] if 0 <= i < len(args) - 1 else None
+
+        valued = {i + d for f in ("--engine", "--device") if f in args
+                  for i, d in ((args.index(f), 0), (args.index(f), 1))}
+        wavs = [a for i, a in enumerate(args) if not a.startswith("--") and i not in valued]
+        sys.exit(run_selftest(wavs, engine_override=_opt("--engine"),
+                              device_override=_opt("--device")))
     # A tray-less crash used to be invisible — the app just vanished (pythonw
     # has no console). Log the traceback and show a dialog before exiting.
     try:
