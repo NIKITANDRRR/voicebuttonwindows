@@ -338,6 +338,11 @@ def resolve_engine(device):
     return ENGINE
 
 
+# A build whose default engine is GigaAM is the CPU release: it ships without
+# the CUDA runtime, so Whisper there must stay on CPU. Captured BEFORE the ini
+# is read (the ini may switch engines without changing the build).
+CPU_BUILD = ENGINE == "gigaam"
+
 _load_config_file()
 
 
@@ -384,6 +389,55 @@ def detect_device():
     except Exception as e:
         log.warning(f"CUDA check failed ({e}) — falling back to CPU")
         return ("cpu", "int8")
+
+
+def resolve_device():
+    """DEVICE config -> "cuda" / "cpu". The CPU release ships without the CUDA
+    runtime, so it never picks CUDA even on a machine that has an NVIDIA GPU."""
+    if DEVICE != "auto":
+        log.info(f"Device from config: {DEVICE}")
+        return DEVICE
+    if CPU_BUILD:
+        log.info("CPU build — device forced to cpu")
+        return "cpu"
+    return detect_device()[0]
+
+
+def open_input_stream(dev, callback):
+    """Open a started 16 kHz mono float32 input stream on dev (None = system
+    default). Returns (stream, sample_rate).
+
+    Simple opener for the diagnostic scripts (mic_probe, bench_quality). The
+    app itself uses ensure_stream() in main(), which ranks host-API endpoints
+    and releases the mic between dictations. Fallbacks for odd devices:
+    stereo-only (2 ch, mixed down by the caller), int16-only, native rate
+    (resample with resample_to). Re-raises the last error when nothing opens.
+    """
+    import sounddevice as sd
+    info = sd.query_devices(dev) if dev is not None else sd.query_devices(kind="input")
+    max_ch = max(1, int(info.get("max_input_channels", 1) or 1))
+    native = int(info.get("default_samplerate", SAMPLE_RATE) or SAMPLE_RATE)
+    attempts, seen = [], set()
+    for rate, ch, dtype in (
+        (SAMPLE_RATE, 1, "float32"),
+        (SAMPLE_RATE, min(2, max_ch), "float32"),
+        (SAMPLE_RATE, 1, "int16"),
+        (native, 1, "float32"),
+        (native, min(2, max_ch), "float32"),
+    ):
+        if ch >= 1 and (rate, ch, dtype) not in seen:
+            seen.add((rate, ch, dtype))
+            attempts.append(dict(samplerate=rate, channels=ch, dtype=dtype))
+    last_err = None
+    for a in attempts:
+        try:
+            s = sd.InputStream(blocksize=int(a["samplerate"] * 0.1), device=dev,
+                               callback=callback, **a)
+            s.start()
+            return s, int(s.samplerate)
+        except Exception as e:
+            last_err = e
+    raise last_err or RuntimeError("no usable input format")
 
 
 def get_vram_mb():
@@ -1018,7 +1072,7 @@ def run_selftest(wav_paths, engine_override=None, device_override=None):
     out = Path(tempfile.gettempdir()) / "voicebutton-selftest.json"
     report = {"config": str(CONFIG_FILE), "ok": False, "results": []}
     try:
-        device = detect_device()[0] if DEVICE == "auto" else DEVICE
+        device = resolve_device()
         kind = resolve_engine(device)
         if kind == "whisper":
             from faster_whisper import WhisperModel
@@ -1109,11 +1163,7 @@ def main():
             log.info(f"  #{i}: {d['name']} (in:{d['max_input_channels']})")
 
     # Resolve device/compute: "auto" → detect GPU, explicit config wins
-    if DEVICE == "auto":
-        device = detect_device()[0]
-    else:
-        device = DEVICE
-        log.info(f"Device from config: {device}")
+    device = resolve_device()
     if COMPUTE_TYPE == "auto":
         # int8_float16: 3.4x faster than float16 on GTX 16xx with equal quality
         # (bench 25.11: 18s speech -> 1.7s vs 5.5s, texts identical or better)

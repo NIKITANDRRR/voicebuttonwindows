@@ -36,9 +36,11 @@
 # initial_prompt = Привет, как дела? Это пример текста с запятыми, точками и вопросительными знаками.
 # terms = Метраникс, Метран, ПГ Метран, КМ, ЧЗ, ЧЦЗ, ТЭО, ТФВС, САКВ, САК, ФИО, артикул
 # Known mishearings repaired after transcription (GigaAM): misheard=correct pairs,
-# added to the built-ins (скв=САКВ, сакаве=САКВ, тфлс=ТФВС, тфс=ТФВС).
-# fix = скв=САКВ, тфлс=ТФВС
+# added to the built-ins (скв=САКВ, сакаве=САКВ, тфлс=ТФВС, тфс=ТФВС, метроникс=Метраникс...).
+# fix = посаг=САКВ
 
 [feedback]
-# sound = true           ; beep on record start (880) / stop (440)
+# sound = true           ; master switch for beeps
+# beep_start = true      ; beep when recording starts (880 Hz) — defaults to `sound`
+# beep_stop = true       ; beep when recording stops (440 Hz) — defaults to `sound`
 # overlay = true         ; mic level bar bottom-right while recording

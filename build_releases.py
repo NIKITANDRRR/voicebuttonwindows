@@ -2,15 +2,18 @@
 Build the release EXEs from ONE source. The variants differ only by what this
 script patches before each PyInstaller run (and restores afterwards):
 
-  dist/voicebutton-medium.exe  GPU release  Whisper medium     (~6 GB VRAM)
-  dist/voicebutton-large.exe   GPU release  Whisper large-v3   (~10 GB VRAM)
-  dist/voicebutton-cpu.exe     CPU release  GigaAM-v4 engine, no CUDA runtime bundled
+  dist/voicebutton-cpu.exe     THE build, recommended everywhere: GigaAM-v4 engine
+                               (Russian + English) on any x64 CPU, no GPU needed,
+                               no CUDA runtime inside (100 MB)
+  dist/voicebutton-medium.exe  for NVIDIA owners who prefer Whisper: medium on CUDA,
+                               any language, with the CUDA runtime bundled (~790 MB)
 
 In git there is nothing to branch: one commit, one tag, one GitHub Release
-with three attached EXEs.
+with the EXEs attached. (large-v3 is still selectable in the tray "Model" menu
+of the GPU build; it is not shipped as a separate file any more.)
 
 Usage (project venv):
-  .venv\\Scripts\\python.exe build_releases.py                  # all three
+  .venv\\Scripts\\python.exe build_releases.py                  # both
   .venv\\Scripts\\python.exe build_releases.py cpu              # builds whose name contains "cpu"
   .venv\\Scripts\\python.exe build_releases.py --distpath dist_staging
         # build elsewhere while voicebutton-medium.exe is still running from dist\\
@@ -28,9 +31,8 @@ SRC = ROOT / "voicebutton.py"
 
 # name, MODEL_SIZE, ENGINE (code default before the ini), output file, spec variant
 BUILDS = [
-    ("medium", "medium",    "auto",   "voicebutton-medium.exe", "gpu"),
-    ("large",  "large-v3",  "auto",   "voicebutton-large.exe",  "gpu"),
     ("cpu",    "medium",    "gigaam", "voicebutton-cpu.exe",    "cpu"),
+    ("medium", "medium",    "auto",   "voicebutton-medium.exe", "gpu"),
 ]
 
 
