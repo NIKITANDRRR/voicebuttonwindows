@@ -1,0 +1,55 @@
+PASS  A1   home PC: USB speakerphone default, WDM-KS @16k + onboard + virtual cable
+        -> ok=True  opened=Windows WDM-KS @ 16000  mic=Микрофон телефона (Jabra Speak 710)  attempts=1  tray='None'
+PASS  A2   USB soundbar 44.1k only (16k refused on WASAPI/WDM-KS)
+        -> ok=True  opened=Windows WDM-KS @ 44100  mic=Микрофон (2- Dell AC511 USB SoundBar)  attempts=2  tray='None'
+PASS  A3   built-in mic: only WDM-KS endpoint opens
+        -> ok=True  opened=Windows WDM-KS @ 16000  mic=Microphone (Intel Smart Sound Technology)  attempts=1  tray='None'
+PASS  A4   Bluetooth headset, 8 kHz hands-free only
+        -> ok=True  opened=Windows WASAPI @ 8000  mic=Headset (Jabra Elite 65t Hands-Free)  attempts=2  tray='None'
+        mic_state rate: 8000 (-> resampled to 16 kHz by resample_to)
+PASS  A5   Bluetooth headset, 16 kHz hands-free
+        -> ok=True  opened=Windows WASAPI @ 16000  mic=Headset (WH-1000XM4 Hands-Free)  attempts=1  tray='None'
+PASS  A6   desktop without any microphone
+        -> ok=False  opened=- @ -  mic=-  attempts=4  tray='No microphone found'
+PASS  A7   PortAudio cannot enumerate devices (raises on every query)
+        -> ok=False  opened=- @ -  mic=-  attempts=4  tray='No microphone found'
+PASS  A8   microphone access denied: devices listed, every open refused
+        -> ok=False  opened=- @ -  mic=-  attempts=20  tray='No microphone found'
+PASS  A9   no default input set; webcam available
+        -> ok=True  opened=Windows WDM-KS @ 44100  mic=Microphone (HD Pro Webcam C920)  attempts=6  tray='None'
+PASS  A10  preferred mic busy on WDM-KS -> same mic via WASAPI
+        -> ok=True  opened=Windows WASAPI @ 48000  mic=Микрофон (Jabra Evolve 65)  attempts=6  tray='None'
+PASS  A11  preferred mic unplugged -> system default
+        -> ok=True  opened=Windows WDM-KS @ 16000  mic=Microphone (Realtek Audio)  attempts=1  tray='None'
+PASS  A12  user's default IS a virtual cable
+        -> ok=True  opened=MME @ 16000  mic=VB-Cable (VB-Audio Virtual Cable)  attempts=1  tray='None'
+PASS  A13  default mic vanishes before the open; onboard mic present
+        -> ok=True  opened=Windows WDM-KS @ 16000  mic=Microphone (Realtek Audio)  attempts=20  tray='None'
+PASS  A14  reuse: stream held (continuous mode), default unchanged
+        -> ok=True  opened=Windows WDM-KS @ 16000  mic=Microphone (Realtek Audio)  attempts=1  tray='None'
+        same stream object kept: True  new attempts: 0
+PASS  A15  between dictations: Windows default switched to a newly plugged headset
+        -> ok=True  opened=Windows WASAPI @ 16000  mic=Headset (USB Hands-Free)  attempts=2  tray='None'
+PASS  A16  host API reports a stale default index
+        -> ok=True  opened=Windows WDM-KS @ 16000  mic=Microphone (Realtek Audio)  attempts=1  tray='None'
+PASS  A17  default busy everywhere; line-in and a virtual device remain
+        -> ok=True  opened=Windows WDM-KS @ 16000  mic=Линия (Realtek HD Audio Line input)  attempts=21  tray='None'
+PASS  A18  device reporting 0 Hz as its native rate
+        -> ok=True  opened=Windows WDM-KS @ 16000  mic=Microphone (USB Audio CODEC)  attempts=1  tray='None'
+PASS  A19  96 kHz audio interface (16k refused everywhere)
+        -> ok=True  opened=Windows WDM-KS @ 96000  mic=Microphone (Scarlett Solo USB)  attempts=2  tray='None'
+PASS  A20  stereo-only capture on WASAPI/WDM-KS; MME and DirectSound convert
+        -> ok=True  opened=Windows DirectSound @ 16000  mic=Stereo Mix (Realtek HD Audio)  attempts=9  tray='None'
+PASS  A21  stereo-only device, no converting API at all
+        -> ok=False  opened=- @ -  mic=-  attempts=20  tray='No microphone found'
+
+21 passed, 0 failed of 21 scenarios
+
+resample_to (real code): 440 Hz tone, 1.0 s
+   8000 -> 16000: out 1.000 s, peak 0.500, tone  440.0 Hz
+  11025 -> 16000: out 1.000 s, peak 0.500, tone  440.0 Hz
+  22050 -> 16000: out 1.000 s, peak 0.500, tone  440.0 Hz
+  32000 -> 16000: out 1.000 s, peak 0.500, tone  440.0 Hz
+  44100 -> 16000: out 1.000 s, peak 0.500, tone  440.0 Hz
+  48000 -> 16000: out 1.000 s, peak 0.500, tone  440.0 Hz
+  96000 -> 16000: out 1.000 s, peak 0.500, tone  440.0 Hz

@@ -1,0 +1,315 @@
+{
+ "hostapis": [
+  {
+   "name": "MME",
+   "default_input_device": 1,
+   "default_input_name": "Динамик телефона с отменой эха ",
+   "devices": 9
+  },
+  {
+   "name": "Windows DirectSound",
+   "default_input_device": 9,
+   "default_input_name": "Первичный драйвер записи звука",
+   "devices": 9
+  },
+  {
+   "name": "Windows WASAPI",
+   "default_input_device": 24,
+   "default_input_name": "Динамик телефона с отменой эха (Jabra Speak 710)",
+   "devices": 7
+  },
+  {
+   "name": "Windows WDM-KS",
+   "default_input_device": 31,
+   "default_input_name": "Динамик телефона с отменой эха (Jabra Speak 710)",
+   "devices": 9
+  }
+ ],
+ "default_pair": [
+  1,
+  5
+ ],
+ "rows": [
+  {
+   "idx": 0,
+   "api": "MME",
+   "name": "Переназначение звуковых устр. - Input",
+   "max_in": 2,
+   "native": 44100,
+   "skip": true,
+   "opens_at": 16000,
+   "fail_ms": 0,
+   "errors": [],
+   "extra_formats": {
+    "16k/2ch": "yes",
+    "16k/int16": "yes"
+   }
+  },
+  {
+   "idx": 1,
+   "api": "MME",
+   "name": "Динамик телефона с отменой эха ",
+   "max_in": 1,
+   "native": 44100,
+   "skip": false,
+   "opens_at": null,
+   "fail_ms": 106,
+   "errors": [
+    "16000: Error opening InputStream: Device unavailable [PaErrorCode -",
+    "44100: Error opening InputStream: Device unavailable [PaErrorCode -",
+    "48000: Error opening InputStream: Device unavailable [PaErrorCode -",
+    "44100: Error opening InputStream: Device unavailable [PaErrorCode -",
+    "32000: Error opening InputStream: Device unavailable [PaErrorCode -"
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Device unavai",
+    "16k/int16": "no: Error opening InputStream: Device unavai"
+   }
+  },
+  {
+   "idx": 2,
+   "api": "MME",
+   "name": "Микрофон (Realtek High Definiti",
+   "max_in": 2,
+   "native": 44100,
+   "skip": false,
+   "opens_at": 16000,
+   "fail_ms": 0,
+   "errors": [],
+   "extra_formats": {
+    "16k/2ch": "yes",
+    "16k/int16": "yes"
+   }
+  },
+  {
+   "idx": 3,
+   "api": "MME",
+   "name": "Линия (2- Dell AC511 USB SoundB",
+   "max_in": 2,
+   "native": 44100,
+   "skip": false,
+   "opens_at": 16000,
+   "fail_ms": 0,
+   "errors": [],
+   "extra_formats": {
+    "16k/2ch": "yes",
+    "16k/int16": "yes"
+   }
+  },
+  {
+   "idx": 9,
+   "api": "Windows DirectSound",
+   "name": "Первичный драйвер записи звука",
+   "max_in": 2,
+   "native": 44100,
+   "skip": false,
+   "opens_at": null,
+   "fail_ms": 225,
+   "errors": [
+    "16000: Error opening InputStream: Unanticipated host error [PaError",
+    "44100: Error opening InputStream: Unanticipated host error [PaError",
+    "48000: Error opening InputStream: Unanticipated host error [PaError",
+    "44100: Error opening InputStream: Unanticipated host error [PaError",
+    "32000: Error opening InputStream: Unanticipated host error [PaError"
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Unanticipated",
+    "16k/int16": "no: Error opening InputStream: Unanticipated"
+   }
+  },
+  {
+   "idx": 10,
+   "api": "Windows DirectSound",
+   "name": "Динамик телефона с отменой эха (Jabra Speak 710)",
+   "max_in": 1,
+   "native": 44100,
+   "skip": false,
+   "opens_at": null,
+   "fail_ms": 215,
+   "errors": [
+    "16000: Error opening InputStream: Unanticipated host error [PaError",
+    "44100: Error opening InputStream: Unanticipated host error [PaError",
+    "48000: Error opening InputStream: Unanticipated host error [PaError",
+    "44100: Error opening InputStream: Unanticipated host error [PaError",
+    "32000: Error opening InputStream: Unanticipated host error [PaError"
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Unanticipated",
+    "16k/int16": "no: Error opening InputStream: Unanticipated"
+   }
+  },
+  {
+   "idx": 11,
+   "api": "Windows DirectSound",
+   "name": "Микрофон (Realtek High Definition Audio)",
+   "max_in": 2,
+   "native": 44100,
+   "skip": false,
+   "opens_at": 16000,
+   "fail_ms": 0,
+   "errors": [],
+   "extra_formats": {
+    "16k/2ch": "yes",
+    "16k/int16": "yes"
+   }
+  },
+  {
+   "idx": 12,
+   "api": "Windows DirectSound",
+   "name": "Линия (2- Dell AC511 USB SoundBar)",
+   "max_in": 2,
+   "native": 44100,
+   "skip": false,
+   "opens_at": 16000,
+   "fail_ms": 0,
+   "errors": [],
+   "extra_formats": {
+    "16k/2ch": "yes",
+    "16k/int16": "yes"
+   }
+  },
+  {
+   "idx": 22,
+   "api": "Windows WASAPI",
+   "name": "Микрофон (Realtek High Definition Audio)",
+   "max_in": 2,
+   "native": 48000,
+   "skip": false,
+   "opens_at": 48000,
+   "fail_ms": 1,
+   "errors": [
+    "16000: Error opening InputStream: Invalid sample rate [PaErrorCode "
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Invalid sampl",
+    "16k/int16": "no: Error opening InputStream: Invalid sampl"
+   }
+  },
+  {
+   "idx": 23,
+   "api": "Windows WASAPI",
+   "name": "Линия (2- Dell AC511 USB SoundBar)",
+   "max_in": 2,
+   "native": 44100,
+   "skip": false,
+   "opens_at": 44100,
+   "fail_ms": 0,
+   "errors": [
+    "16000: Error opening InputStream: Invalid sample rate [PaErrorCode "
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Invalid sampl",
+    "16k/int16": "no: Error opening InputStream: Invalid sampl"
+   }
+  },
+  {
+   "idx": 24,
+   "api": "Windows WASAPI",
+   "name": "Динамик телефона с отменой эха (Jabra Speak 710)",
+   "max_in": 2,
+   "native": 48000,
+   "skip": false,
+   "opens_at": null,
+   "fail_ms": 23,
+   "errors": [
+    "16000: Error opening InputStream: Invalid sample rate [PaErrorCode ",
+    "48000: Error opening InputStream: Invalid device [PaErrorCode -9996",
+    "48000: Error opening InputStream: Invalid device [PaErrorCode -9996",
+    "44100: Error opening InputStream: Invalid sample rate [PaErrorCode ",
+    "32000: Error opening InputStream: Invalid sample rate [PaErrorCode "
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Invalid sampl",
+    "16k/int16": "no: Error opening InputStream: Invalid sampl"
+   }
+  },
+  {
+   "idx": 26,
+   "api": "Windows WDM-KS",
+   "name": "Микрофон (Realtek HD Audio Mic input)",
+   "max_in": 2,
+   "native": 44100,
+   "skip": false,
+   "opens_at": 44100,
+   "fail_ms": 1,
+   "errors": [
+    "16000: Error opening InputStream: Invalid device [PaErrorCode -9996"
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Invalid devic",
+    "16k/int16": "no: Error opening InputStream: Invalid devic"
+   }
+  },
+  {
+   "idx": 27,
+   "api": "Windows WDM-KS",
+   "name": "Стерео микшер (Realtek HD Audio Stereo input)",
+   "max_in": 2,
+   "native": 48000,
+   "skip": false,
+   "opens_at": 48000,
+   "fail_ms": 1,
+   "errors": [
+    "16000: Error opening InputStream: Invalid device [PaErrorCode -9996"
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Invalid devic",
+    "16k/int16": "no: Error opening InputStream: Invalid devic"
+   }
+  },
+  {
+   "idx": 29,
+   "api": "Windows WDM-KS",
+   "name": "Лин. вход (Realtek HD Audio Line input)",
+   "max_in": 2,
+   "native": 44100,
+   "skip": false,
+   "opens_at": 44100,
+   "fail_ms": 1,
+   "errors": [
+    "16000: Error opening InputStream: Invalid device [PaErrorCode -9996"
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Invalid devic",
+    "16k/int16": "no: Error opening InputStream: Invalid devic"
+   }
+  },
+  {
+   "idx": 31,
+   "api": "Windows WDM-KS",
+   "name": "Динамик телефона с отменой эха (Jabra Speak 710)",
+   "max_in": 1,
+   "native": 16000,
+   "skip": false,
+   "opens_at": null,
+   "fail_ms": 1,
+   "errors": [
+    "16000: Error opening InputStream: Invalid device [PaErrorCode -9996",
+    "48000: Error opening InputStream: Invalid device [PaErrorCode -9996",
+    "44100: Error opening InputStream: Invalid device [PaErrorCode -9996",
+    "32000: Error opening InputStream: Invalid device [PaErrorCode -9996"
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Invalid devic",
+    "16k/int16": "no: Error opening InputStream: Invalid devic"
+   }
+  },
+  {
+   "idx": 33,
+   "api": "Windows WDM-KS",
+   "name": "Линия (Dell AC511 USB SoundBar)",
+   "max_in": 2,
+   "native": 44100,
+   "skip": false,
+   "opens_at": 44100,
+   "fail_ms": 0,
+   "errors": [
+    "16000: Error opening InputStream: Invalid device [PaErrorCode -9996"
+   ],
+   "extra_formats": {
+    "16k/2ch": "no: Error opening InputStream: Invalid devic",
+    "16k/int16": "no: Error opening InputStream: Invalid devic"
+   }
+  }
+ ]
+}
