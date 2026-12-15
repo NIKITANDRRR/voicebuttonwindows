@@ -568,7 +568,7 @@ def show_error_dialog(title, message):
     root.destroy()
 
 
-def show_loading_window(model_size, downloading, engine="Whisper"):
+def show_loading_window(model_size, downloading, engine="Whisper", label=None):
     """Show a centered loading window with indeterminate progress bar.
 
     Returns the tk.Tk root. Caller destroys it when done.
@@ -588,12 +588,18 @@ def show_loading_window(model_size, downloading, engine="Whisper"):
     root.geometry(f"+{x}+{y}")
 
     eng = f"{engine} " if engine else ""
+    shown = label or f"{eng}{model_size}"
     if downloading:
         dl_gb = MODEL_DOWNLOAD_GB.get(model_size, "?")
-        line1 = f"Downloading {eng}{model_size} model (~{dl_gb} GB)"
+        try:
+            dl_txt = (f"~{dl_gb} GB ≈ {int(round(float(dl_gb) * 1024))} MB"
+                      if float(dl_gb) < 1 else f"~{dl_gb} GB")
+        except (TypeError, ValueError):
+            dl_txt = f"~{dl_gb} GB"
+        line1 = f"Downloading {shown} model ({dl_txt})"
         line2 = "First run only — please wait."
     else:
-        line1 = f"Loading {eng}{model_size} model..."
+        line1 = f"Loading {shown} model..."
         line2 = ""
 
     lbl1 = tk.Label(root, text=line1, font=("Segoe UI", 12, "bold"))
@@ -713,14 +719,14 @@ def _load_gigaam(model_name):
 
 def load_gigaam_with_ui(model_name):
     """Load GigaAM with the loading window. Error dialog + sys.exit(1) on failure."""
-    label = model_name.replace("gigaam", "GigaAM")
+    label = model_name.split("-e2e")[0].replace("gigaam", "GigaAM")
     size_gb = MODEL_DOWNLOAD_GB.get(model_name)
     downloading = not is_gigaam_cached(model_name)
     if downloading:
         log.info(f"First run — downloading {model_name} (~{size_gb} GB)...")
     else:
         log.info(f"Loading cached model '{model_name}'...")
-    win = show_loading_window(label, downloading, engine="")
+    win = show_loading_window(model_name, downloading, engine="", label=label)
     result = {"model": None, "error": None}
 
     def _load():
