@@ -144,8 +144,7 @@ def _load_config_file():
     LANGUAGE = None if _lang in ("", "auto") else _lang
 
     _mic = parser.get("audio", "mic", fallback="").strip()
-    if _mic:
-        MIC_DEVICE = _mic
+    MIC_DEVICE = _mic if _mic else None
 
     HOTKEY = parser.get("hotkeys", "ptt", fallback=HOTKEY).strip().lower()
     CONTINUOUS_HOTKEY = parser.get("hotkeys", "continuous", fallback=CONTINUOUS_HOTKEY).strip().lower()
@@ -1300,21 +1299,36 @@ def main():
         pref.sort(key=lambda t: (_api_prio(t[0]), t[0]))
         dflt_pref = []
         if not pref:
-            # No ini preference: prefer the endpoints of the system default
-            # input's physical mic (match across host APIs by name; MME names
-            # are truncated, hence prefix match). Otherwise the WDM-KS ranking
-            # picks the first built-in mic instead of the default headset.
+            # No ini preference = System default. Take the default input device
+            # of EACH host API (MME / DirectSound / WASAPI / WDM-KS): they all
+            # point at the same physical default mic, but their names differ
+            # ("Микрофон (2- Realtek USB2.0 Audio)" vs "Микрофон (Realtek
+            # USB2.0 Audio)"), so matching by name misses the working WDM-KS
+            # endpoint. Ranking by host API finds it without name matching.
             try:
-                dflt = sd.default.device[0]
-                dname = (sd.query_devices(dflt)["name"].strip().lower()
-                         if dflt is not None and dflt >= 0 else "")
-                if dname:
-                    dflt_pref = [(i, n) for (i, n) in inputs
-                                 if n.strip().lower().startswith(dname)
-                                 or dname.startswith(n.strip().lower())]
-                    dflt_pref.sort(key=lambda t: (_api_prio(t[0]), t[0]))
+                for h in sd.query_hostapis():
+                    di = h.get("default_input_device")
+                    if di is None or di < 0 or di >= len(devs):
+                        continue
+                    d = devs[di]
+                    if d["max_input_channels"] <= 0:
+                        continue
+                    if any(b in d["name"].lower() for b in _skip):
+                        continue
+                    if not any(p[0] == di for p in dflt_pref):
+                        dflt_pref.append((di, d["name"]))
             except Exception:
                 dflt_pref = []
+            dflt_pref.sort(key=lambda t: (_api_prio(t[0]), t[0]))
+            if not dflt_pref:
+                try:
+                    dflt = sd.default.device[0]
+                    if dflt is not None and dflt >= 0:
+                        d = devs[dflt]
+                        if d["max_input_channels"] > 0:
+                            dflt_pref = [(dflt, d["name"])]
+                except Exception:
+                    dflt_pref = []
         others = [(i, n) for (i, n) in inputs
                   if i not in [p[0] for p in pref] and i not in [p[0] for p in dflt_pref]]
         others.sort(key=lambda t: (_api_prio(t[0]), t[0]))
@@ -1405,7 +1419,13 @@ def main():
                     mic_state["from_pref"] = any(dev == p[0] for p in pref)
                 if mic_state["is_default"]:
                     log.info(f"Mic: system default input #{mic_state['dev']} ({mic_state['name']})")
+                elif not pref and any(dev == p[0] for p in dflt_pref):
+                    log.info(f"System default mic: {name} @ {rate} Hz")
+                    if rate != SAMPLE_RATE:
+                        log.info(f"Audio stream opened: {name} @ {rate} Hz (native, will resample)")
                 else:
+                    if not pref:
+                        log.warning(f"System default mic unavailable — using fallback: {name}")
                     if pref and not any(dev == p[0] for p in pref):
                         log.warning(f"Preferred mic '{MIC_DEVICE}' is busy/unavailable "
                                     f"(probably held by another app) — using fallback: {name}")
@@ -1735,7 +1755,26 @@ def main():
                 # that exits instantly, so the app would just vanish on restart.
                 cmd = [sys.executable, os.path.abspath(__file__)]
                 app_dir = os.path.dirname(os.path.abspath(__file__))
-            subprocess.Popen(cmd, creationflags=flags, cwd=app_dir)
+            env = os.environ.copy()
+            # PyInstaller onefile passes _PYI_* variables (and often PATH/TCL_LIBRARY
+            # entries inside the current _MEI temp dir) to the real Python child.
+            # A restarted exe that inherits them reuses THIS process's _MEI; when we
+            # exit, our bootloader deletes it and the new instance dies with
+            # ImportError: cannot import name '_imaging' from PIL (or _tkinter).
+            # Strip them so the new process extracts its own fresh _MEI.
+            for k in list(env):
+                if k.startswith("_PYI_"):
+                    env.pop(k, None)
+            mei = getattr(sys, "_MEIPASS", "") or ""
+            if mei:
+                ml = mei.lower()
+                if "PATH" in env:
+                    env["PATH"] = os.pathsep.join(
+                        p for p in env["PATH"].split(os.pathsep) if ml not in p.lower())
+                for k in list(env):
+                    if k != "PATH" and ml in str(env.get(k, "")).lower():
+                        env.pop(k, None)
+            subprocess.Popen(cmd, creationflags=flags, cwd=app_dir, env=env)
         except Exception as e:
             log.error(f"Restart failed: {e} — change applies on next manual start")
             return False
