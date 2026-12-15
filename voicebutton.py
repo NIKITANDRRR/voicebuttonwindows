@@ -1037,10 +1037,28 @@ def main():
             if not pref:
                 log.warning(f"Mic '{MIC_DEVICE}' not found — trying system default / other inputs")
         pref.sort(key=lambda t: (_api_prio(t[0]), t[0]))
-        others = [(i, n) for (i, n) in inputs if i not in [p[0] for p in pref]]
+        dflt_pref = []
+        if not pref:
+            # No ini preference: prefer the endpoints of the system default
+            # input's physical mic (match across host APIs by name; MME names
+            # are truncated, hence prefix match). Otherwise the WDM-KS ranking
+            # picks the first built-in mic instead of the default headset.
+            try:
+                dflt = sd.default.device[0]
+                dname = (sd.query_devices(dflt)["name"].strip().lower()
+                         if dflt is not None and dflt >= 0 else "")
+                if dname:
+                    dflt_pref = [(i, n) for (i, n) in inputs
+                                 if n.strip().lower().startswith(dname)
+                                 or dname.startswith(n.strip().lower())]
+                    dflt_pref.sort(key=lambda t: (_api_prio(t[0]), t[0]))
+            except Exception:
+                dflt_pref = []
+        others = [(i, n) for (i, n) in inputs
+                  if i not in [p[0] for p in pref] and i not in [p[0] for p in dflt_pref]]
         others.sort(key=lambda t: (_api_prio(t[0]), t[0]))
 
-        cands = pref + [(None, "System default")] + others
+        cands = pref + dflt_pref + [(None, "System default")] + others
 
         cur = stream_ref["stream"]
         cur_alive = cur is not None and mic_state["ok"] and getattr(cur, "active", True)
