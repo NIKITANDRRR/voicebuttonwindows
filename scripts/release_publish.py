@@ -157,14 +157,14 @@ def ensure_tag(tag, sha, tok):
     print(f"tag {tag} created at {sha[:7]}")
 
 
-def cmd_publish(tag, sha, title, notes_file, assets):
+def cmd_publish(tag, sha, title, notes_file, assets, prerelease=False):
     tok = token()
     with open(notes_file, encoding="utf-8") as f:
         notes = f.read().strip()
     ensure_tag(tag, sha, tok)
     st, rel = call("POST", API, f"/repos/{OWNER_REPO}/releases", tok, body={
         "tag_name": tag, "target_commitish": sha, "name": title, "body": notes,
-        "draft": True, "prerelease": False,
+        "draft": True, "prerelease": prerelease,
     })
     if st != 201:
         raise SystemExit(f"create release failed: HTTP {st} {str(rel)[:300]}")
@@ -214,7 +214,9 @@ def main(argv):
     if len(argv) == 2 and argv[1] == "whoami":
         return cmd_whoami() or 0
     if len(argv) >= 7 and argv[1] == "publish":
-        return cmd_publish(argv[2], argv[3], argv[4], argv[5], argv[6:]) or 0
+        _pre = "--prerelease" in argv
+        _tail = [a for a in argv[2:] if a != "--prerelease"]
+        return cmd_publish(_tail[0], _tail[1], _tail[2], _tail[3], _tail[4:], prerelease=_pre) or 0
     if len(argv) == 4 and argv[1] == "drop-asset":
         return cmd_drop_asset(argv[2], argv[3]) or 0
     print(__doc__)

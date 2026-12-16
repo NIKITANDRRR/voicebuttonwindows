@@ -115,6 +115,29 @@ def test_speech_spans_silence_is_empty():
     assert vb.speech_spans(np.zeros(vb.SAMPLE_RATE * 5, dtype=np.float32)) == []
 
 
+def test_transcribe_long_splits_long_spans():
+    # A single 60 s span must be hard-split into pieces <= 28 s (300 s in one
+    # pass = 14 GB of memory). A fake engine records the piece lengths it got.
+    orig = vb.speech_spans
+    lens = []
+
+    class _Fake:
+        def transcribe(self, a):
+            lens.append(len(a))
+            return "x"
+
+    try:
+        vb.speech_spans = lambda a, min_silence_ms=3000: [(0, len(a))]
+        r = vb.transcribe_long(np.zeros(vb.SAMPLE_RATE * 60, dtype=np.float32),
+                               vb.SAMPLE_RATE, _Fake())
+    finally:
+        vb.speech_spans = orig
+    cap = vb.SAMPLE_RATE * 28 + 1
+    assert all(l <= cap for l in lens), lens
+    assert len(lens) >= 3, lens  # 60 s / ~26 s = 3 pieces
+    assert r["segments"] and r["text"]
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

@@ -45,6 +45,15 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 - **System tray app** — no console window; green/red mic icon shows status; engine and model switchable from the tray
 - **Configurable** — engine, model, language, hotkeys, mic, beeps (tray menus, no file editing)
 
+## Transcribing files and recording meetings (beta)
+
+The tray menu has two new items:
+
+- **"Transcribe file…"** — a window opens: pick a file → transcribe → save the text.
+- **"Record meeting"** — records a meeting from the microphone into a file, then transcribes it. While recording, the item reads **"Stop recording"**.
+
+Record meetings only with the consent of the participants.
+
 ## Download
 
 Two builds, one per engine. Both are single EXEs — no installer.
@@ -67,7 +76,7 @@ The main build, for **every** Windows PC or laptop, with or without a graphics c
 
 1. Go to [Releases](../../releases)
 2. Download the build. Not sure? Take `voicebutton-cpu.exe`.
-3. **Right-click → Run as Administrator** (required for the keyboard hook)
+3. **No administrator rights needed** — just double-click the file. Paste won't work only into windows that are themselves running as administrator (a rare case, out of scope).
 4. Hold F9 and speak
 
 ### From source
@@ -81,7 +90,7 @@ pip install -r requirements.txt
 python voicebutton.py
 ```
 
-Run as **Administrator** (required for keyboard hook).
+Run as a standard user — no administrator rights needed.
 
 ## Requirements
 
@@ -112,6 +121,14 @@ and uncomment what you need — the ini wins over code defaults.
 | `OVERLAY_ENABLED` | `true` | Mic level bar bottom-right while recording |
 | `VOCABULARY` | `["Метраникс", ...]` | Domain terms: appended to the initial prompt (Whisper), canonical spelling restored after transcription (GigaAM) |
 | `TERM_FIXES` | `{"скв": "САКВ", ...}` | Known mishearings repaired after transcription (GigaAM); extend via ini `[prompt] fix = wrong=Right, ...` |
+
+A few more settings are ini-only (add the section to `voicebutton.ini`):
+
+| Section | Key | Default | Description |
+|---------|-----|---------|-------------|
+| `[log]` | `texts` | `false` | `false` keeps dictation texts out of the log (only service lines and numbers); `true` writes them |
+| `[meetings]` | `dir` | *(empty)* | Folder for meeting recordings; empty = `Documents\VoiceButton\Meetings` |
+| `[hotkeys]` | `meeting` | *(empty)* | Key to start/stop meeting recording; empty = tray menu only |
 
 ## Engines and models
 
@@ -252,6 +269,16 @@ For the full walkthrough — choosing a build, first launch, troubleshooting —
 - 🇷🇺 [Пошаговая настройка](SETUP_GUIDE.md) (Russian)
 - 🇬🇧 [Setup guide](SETUP_GUIDE_EN.md) (English)
 
+## Three steps if it won't start
+
+1. Tray → **Microphone**: check which device is selected (the real name is shown next to "System default").
+2. Tray → **"Open log folder"** — find the line with an error.
+3. Open an issue in the repository and attach the log.
+
+## Privacy
+
+All audio is processed on this computer and is never sent anywhere. By default the log does **not** store your dictation texts — only service lines and numbers. To enable the texts in the log (for debugging), set `texts=true` in the `[log]` section of `voicebutton.ini`.
+
 ## Logs
 
 When running as tray app, logs are written to:
@@ -260,6 +287,10 @@ When running as tray app, logs are written to:
 ```
 
 Logs auto-rotate: max 1 MB per file, 3 backup files kept (4 MB total).
+
+### Where to send the log
+
+Found a bug or need help? Open an issue in the repository and attach `voicebutton.log`. The tray menu **"Open log folder"** opens the folder with it.
 
 ## License
 

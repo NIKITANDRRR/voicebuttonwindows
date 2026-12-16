@@ -28,6 +28,7 @@
 # continuous = f10       ; press once to toggle continuous recording
 # history = f8           ; paste from history (each press goes one step back)
 # history_size = 10      ; number of recent dictations kept
+# meeting =              ; meeting record start/stop (empty = from the tray only)
 
 [prompt]
 # Punctuation sample + terms are combined into Whisper's initial prompt (~224 tokens).
@@ -44,3 +45,11 @@
 # beep_start = true      ; beep when recording starts (880 Hz) — defaults to `sound`
 # beep_stop = true       ; beep when recording stops (440 Hz) — defaults to `sound`
 # overlay = true         ; mic level bar bottom-right while recording
+
+[log]
+# texts = false          ; false (default): dictation texts are NOT written to the
+                         ; log (privacy; send the log anywhere without your words).
+                         ; true = write them back (handy for your own debugging).
+
+[meetings]
+# dir =                  ; folder for meeting recordings; empty = Documents\VoiceButton\Meetings

@@ -17,6 +17,14 @@ One program, two builds:
 
 If in doubt, take the main one.
 
+## Transcribing files and recording meetings (beta)
+
+The tray menu has two new items: **"Transcribe file…"** (a window opens: pick a file → transcribe → save the text) and **"Record meeting"** (records a meeting from the microphone into a file, then transcribes it; while recording the item reads **"Stop recording"**). Record meetings only with the consent of the participants.
+
+## Privacy
+
+All audio is processed on this computer and is never sent anywhere. By default the log does **not** store your dictation texts — only service lines and numbers. To enable the texts in the log (for debugging), set `texts=true` in the `[log]` section of `voicebutton.ini`.
+
 ## Why recognition is so fast
 
 Decisions inside the program are responsible for the speed. Nothing to configure — they are always on.
@@ -101,14 +109,12 @@ Both builds carry both engines: the main one can be switched to Whisper at any t
 
 ## Step 5. Run the app
 
-> ⚠️ The app must run as Administrator — otherwise it can't track the F9 key and won't work.
+> No administrator rights are needed — the app runs as a standard user. Pasting fails only into windows that are themselves running as administrator (a rare case, out of scope).
 
 1. Find the downloaded `.exe` file.
-2. Right-click → **Run as administrator**.
+2. Double-click the file — the app starts and appears in the tray.
 3. If Windows SmartScreen asks whether to run: **More info** → **Run anyway**. That's a standard warning for apps outside the store.
 4. If your antivirus blocks the file, allow it — the app's source code is open and lives in this repository.
-
-To always run elevated: right-click the file → **Properties** → **Compatibility** tab → check **"Run this program as an administrator"** → **OK**.
 
 ---
 
@@ -149,7 +155,7 @@ You started the Whisper build on a machine where it found no NVIDIA card, so Whi
 
 ### No text appears, log says "Audio is SILENT"
 
-Recording goes to the wrong microphone. Check that the mic is connected and selected: **Settings → System → Sound → Input**. And that mic access is allowed: **Settings → Privacy & security → Microphone**. A separate case: the default input device is a virtual audio cable (VB-Cable) that is muted — unmute it or pick a real microphone.
+Recording goes to the wrong microphone. Check that the mic is connected and selected: **Settings → System → Sound → Input**. And that mic access is allowed: **Settings → Privacy & security → Microphone**. A separate case: the default input device is a virtual audio cable (VB-Cable) that is muted — unmute it or pick a real microphone. The app also shows a hint: "Looks like the wrong microphone — pick one in Microphone".
 
 Any microphone works: the app takes the system default input, finds a working way to open the device by itself (some built-in microphones deliver sound through one host API only), and releases the microphone between dictations so that other programs are not blocked. With several microphones, pick one in the tray: **Microphone**.
 
@@ -163,7 +169,17 @@ See step 5.
 
 ### Where are the logs
 
-The log lives at `%TEMP%\\voicebutton.log` — paste that path into File Explorer to open the file. It also shows how long every dictation took.
+The log lives at `%TEMP%\\voicebutton.log` — paste that path into File Explorer to open the file. It also shows how long every dictation took. You can also open the log folder from the tray: **"Open log folder"**.
+
+### Where to send the log
+
+Found a bug or need help? Open an issue in the repository and attach `voicebutton.log`.
+
+### Three steps if it won't start
+
+1. Tray → **Microphone**: check which device is selected (the real name is shown next to "System default").
+2. Tray → **"Open log folder"** — find the line with an error.
+3. Open an issue in the repository and attach the log.
 
 ---
 
@@ -180,7 +196,7 @@ pip install -r requirements.txt
 python voicebutton.py
 ```
 
-Run as Administrator here too.
+No administrator rights needed here either.
 
 ---
 

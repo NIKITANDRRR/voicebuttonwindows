@@ -64,6 +64,10 @@ TERM_FIXES = {
 LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton.log")
 LOG_MAX_BYTES = 1_048_576  # 1 MB per file
 LOG_BACKUP_COUNT = 3       # keep last 3 rotated files (4 MB total max)
+APP_VERSION = "1.7.0b1"
+LOG_TEXTS = False          # write dictation texts into the log (privacy: off by default)
+MEETING_DIR = os.path.join(Path.home(), "Documents", "VoiceButton", "Meetings")
+MEETING_HOTKEY = ""        # meeting record toggle key; empty = tray only
 
 # Model info — used for VRAM checks and first-run download messages.
 # VRAM includes model weights + inference overhead (beam search, KV cache).
@@ -120,6 +124,7 @@ def _load_config_file():
     global ENGINE, GIGAAM_MODEL, TERM_FIXES
     global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
     global SOUND_FEEDBACK, OVERLAY_ENABLED, BEEP_START, BEEP_STOP
+    global LOG_TEXTS, MEETING_DIR, MEETING_HOTKEY
 
     import configparser
     parser = configparser.ConfigParser()
@@ -150,12 +155,17 @@ def _load_config_file():
     CONTINUOUS_HOTKEY = parser.get("hotkeys", "continuous", fallback=CONTINUOUS_HOTKEY).strip().lower()
     HISTORY_KEY = parser.get("hotkeys", "history", fallback=HISTORY_KEY).strip().lower()
     HISTORY_SIZE = parser.getint("hotkeys", "history_size", fallback=HISTORY_SIZE)
+    MEETING_HOTKEY = parser.get("hotkeys", "meeting", fallback=MEETING_HOTKEY).strip().lower()
 
     SOUND_FEEDBACK = parser.getboolean("feedback", "sound", fallback=SOUND_FEEDBACK)
     # Per-beep switches: default to the master value, so old ini files keep working.
     BEEP_START = parser.getboolean("feedback", "beep_start", fallback=SOUND_FEEDBACK)
     BEEP_STOP = parser.getboolean("feedback", "beep_stop", fallback=SOUND_FEEDBACK)
     OVERLAY_ENABLED = parser.getboolean("feedback", "overlay", fallback=OVERLAY_ENABLED)
+    LOG_TEXTS = parser.getboolean("log", "texts", fallback=LOG_TEXTS)
+    _mdir = parser.get("meetings", "dir", fallback="").strip()
+    if _mdir:
+        MEETING_DIR = os.path.expandvars(os.path.expanduser(_mdir))
 
     _prompt = parser.get("prompt", "initial_prompt", fallback="").strip()
     if _prompt:
@@ -272,6 +282,226 @@ def punctuate_pauses(result, min_pause_s=PAUSE_S):
             token = capitalized
         out.append(token)
     return "".join(out).strip()
+
+
+# ── Long-form transcription (F1/F3: files and meetings) ──
+
+def _quiet_cut(audio, start, max_s):
+    # Cut point for a speech span longer than max_s: the quietest 50 ms in the
+    # last 2 s of the allowed window, so a sentence is not split mid-word.
+    end_hi = start + max_s
+    win = int(SAMPLE_RATE * 2)
+    lo = max(start, end_hi - win)
+    seg = audio[lo:end_hi]
+    hop = int(SAMPLE_RATE * 0.05)
+    best, best_rms = lo, float("inf")
+    for i in range(0, max(len(seg) - hop, 1), hop):
+        rms = float(np.mean(seg[i:i + hop] ** 2))
+        if rms < best_rms:
+            best_rms, best = rms, lo + i
+    return max(best, start + int(SAMPLE_RATE * 0.5))
+
+
+def transcribe_long(audio, sr, engine, progress=None):
+    # Long audio -> {"text", "segments"}. VAD spans are hard-split to <= 28 s
+    # pieces (300 s in one pass = 14 GB, and RTF gets worse), then joined.
+    audio = np.asarray(audio, dtype=np.float32).flatten()
+    if sr != SAMPLE_RATE and len(audio):
+        audio = resample_to(audio, sr, SAMPLE_RATE)
+    spans = speech_spans(audio)
+    if not spans:
+        return {"text": "", "segments": []}
+    max_s = int(SAMPLE_RATE * 28)
+    pieces = []
+    for s, e in spans:
+        s, e = int(s), int(e)
+        while e - s > max_s:
+            cut = _quiet_cut(audio, s, max_s)
+            pieces.append((s, cut))
+            s = cut
+        pieces.append((s, e))
+    out_text, segs = [], []
+    total = max(1, len(pieces))
+    for i, (s, e) in enumerate(pieces):
+        if progress:
+            progress(i, total, f"{i + 1}/{total}")
+        text = (engine.transcribe(audio[s:e]) or "").strip()
+        if text:
+            out_text.append(text)
+            segs.append({"start": round(s / SAMPLE_RATE, 2),
+                         "end": round(e / SAMPLE_RATE, 2), "text": text})
+    if progress:
+        progress(total, total, "")
+    return {"text": _join_utterances(out_text), "segments": segs}
+
+
+def load_audio(path):
+    # Any audio file (wav via the built-in reader, mp3/m4a/ogg/... via the PyAV
+    # decoder that ships with faster-whisper) -> (float32 mono @ 16 kHz, 16000).
+    p = str(path)
+    if p.lower().endswith(".wav"):
+        return _read_wav16(p), SAMPLE_RATE
+    from faster_whisper.audio import decode_audio
+    return decode_audio(p, sampling_rate=SAMPLE_RATE), SAMPLE_RATE
+
+
+def _run_with_progress(title, work):
+    # Run work(progress_cb) in a worker thread with a small topmost progress
+    # window; progress_cb(done, total, msg) feeds the bar. Returns the result.
+    import tkinter as tk
+    from tkinter import ttk
+    result = {"done": False, "value": None, "error": None}
+    latest = {}
+
+    def _worker():
+        try:
+            result["value"] = work(
+                lambda done, total, msg="": latest.update(done=done, total=total, msg=msg))
+        except Exception as e:
+            result["error"] = e
+        result["done"] = True
+
+    root = tk.Tk()
+    root.title(title)
+    root.attributes("-topmost", True)
+    bar = ttk.Progressbar(root, maximum=1.0, length=380)
+    bar.pack(padx=16, pady=(16, 4))
+    lbl = tk.Label(root, text="")
+    lbl.pack(padx=16, pady=(0, 14))
+
+    def _poll():
+        if latest.get("done") is not None:
+            bar["maximum"] = max(latest.get("total", 1), 1)
+            bar["value"] = latest["done"]
+            lbl["text"] = latest.get("msg", "")
+            latest.clear()
+        if result["done"]:
+            root.destroy()
+            return
+        root.after(100, _poll)
+
+    threading.Thread(target=_worker, daemon=True).start()
+    root.after(100, _poll)
+    root.mainloop()
+    if result["error"]:
+        raise result["error"]
+    return result["value"]
+
+
+def open_transcribe_window(engine):
+    # F1: pick audio files, transcribe them, save the text where the user wants.
+    threading.Thread(target=_transcribe_window, args=(engine,), daemon=True).start()
+
+
+def _transcribe_window(engine):
+    import tkinter as tk
+    from tkinter import filedialog, ttk
+
+    root = tk.Tk()
+    root.title("VoiceButton — Распознать файл")
+    root.geometry("820x620")
+    tk.Frame(root).pack(fill="x", padx=12, pady=8)
+    files = []
+    lb = tk.Listbox(root)
+    lb.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+    bar = ttk.Progressbar(root, maximum=1.0)
+    bar.pack(fill="x", padx=12, pady=(0, 4))
+    status = tk.Label(root, text="", anchor="w")
+    status.pack(fill="x", padx=12, pady=(0, 8))
+    text = tk.Text(root, wrap="word", height=14)
+    text.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+    btns = tk.Frame(root)
+    btns.pack(fill="x", padx=12, pady=(0, 12))
+
+    def _add():
+        for p in filedialog.askopenfilenames(
+                title="Выберите аудиозапись",
+                filetypes=[("Audio", "*.wav *.mp3 *.m4a *.ogg *.flac *.aac *.opus *.webm"),
+                           ("All files", "*.*")]):
+            if p and p not in files:
+                files.append(p)
+                lb.insert("end", p)
+
+    def _clear():
+        files.clear()
+        lb.delete(0, "end")
+        text.delete("1.0", "end")
+
+    def _save_as():
+        content = text.get("1.0", "end").strip()
+        if not content:
+            return
+        p = filedialog.asksaveasfilename(defaultextension=".txt",
+                                         filetypes=[("Text", "*.txt")])
+        if p:
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            status["text"] = f"Сохранено: {p}"
+
+    state = {"running": False, "cancel": False}
+
+    def _run():
+        if state["running"] or not files:
+            return
+        state["running"] = True
+        state["cancel"] = False
+        text.delete("1.0", "end")
+        queue = []
+
+        def _worker():
+            for p in list(files):
+                if state["cancel"]:
+                    queue.append(("status", "Остановлено пользователем."))
+                    break
+                queue.append(("status", f"Распознаю: {p}"))
+                def _prog(done, total, msg=""):
+                    queue.append(("prog", done, total, msg))
+                try:
+                    audio, sr = load_audio(p)
+                    res = transcribe_long(audio, sr, engine, _prog)
+                except Exception as e:
+                    queue.append(("err", p, str(e)))
+                    continue
+                target = Path(p).with_suffix(".txt")
+                try:
+                    target.write_text(res["text"], encoding="utf-8")
+                    queue.append(("text", p, res["text"], str(target)))
+                except Exception as e:
+                    queue.append(("err", p, str(e)))
+            queue.append(("done",))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+        def _poll():
+            while queue:
+                item = queue.pop(0)
+                kind = item[0]
+                if kind == "prog":
+                    bar["maximum"] = max(item[2], 1)
+                    bar["value"] = item[1]
+                    status["text"] = item[3]
+                elif kind == "status":
+                    status["text"] = item[1]
+                elif kind == "text":
+                    text.insert("end", f"=== {item[1]} ===\n{item[2]}\n\n")
+                    status["text"] = f"Текст сохранён рядом: {item[3]}"
+                elif kind == "err":
+                    text.insert("end", f"=== {item[1]} ===\nОШИБКА: {item[2]}\n\n")
+                elif kind == "done":
+                    state["running"] = False
+                    status["text"] = "Готово."
+                    return
+            root.after(100, _poll)
+
+        _poll()
+
+    tk.Button(btns, text="Выбрать файлы…", command=_add).pack(side="left", padx=4)
+    tk.Button(btns, text="Распознать", command=_run).pack(side="left", padx=4)
+    tk.Button(btns, text="Пропустить остальные",
+              command=lambda: state.update(cancel=True)).pack(side="left", padx=4)
+    tk.Button(btns, text="Очистить", command=_clear).pack(side="left", padx=4)
+    tk.Button(btns, text="Сохранить как…", command=_save_as).pack(side="left", padx=4)
+    root.mainloop()
 
 
 # ── Recognition engines ─────────────────────────────────
@@ -1042,6 +1272,27 @@ def load_gigaam_with_ui(model_name):
 
 # ── Headless selftest (frozen build check) ───────────────
 
+def _build_engine(engine_override=None, device_override=None):
+    # Load the recognition engine like startup (for --transcribe and heads).
+    global ENGINE, DEVICE
+    if engine_override:
+        ENGINE = engine_override
+    if device_override:
+        DEVICE = device_override
+    device = resolve_device()
+    kind = resolve_engine(device)
+    if kind == "whisper":
+        from faster_whisper import WhisperModel
+        kwargs = dict(device=device,
+                      compute_type="int8_float16" if device == "cuda" else "int8")
+        if MODEL_CACHE_DIR:
+            kwargs["download_root"] = MODEL_CACHE_DIR
+        eng = WhisperEngine(WhisperModel(MODEL_SIZE, **kwargs))
+    else:
+        eng = GigaAMEngine(_load_gigaam(GIGAAM_MODEL))
+    return eng, device
+
+
 def _read_wav16(path):
     """16-bit PCM WAV -> mono float32 at 16 kHz (selftest input)."""
     import wave
@@ -1145,22 +1396,29 @@ def main():
     import pystray
     from PIL import Image, ImageDraw
 
-    # Check admin rights (keyboard hook needs it on Windows)
+    # Everyday use needs no administrator rights (owner's decision 16.12.2026);
+    # Windows only blocks a plain program from elevated target windows.
+    import platform as _platform
+    log.info(f"VoiceButton {APP_VERSION} on {_platform.platform()} / {_platform.processor()}")
     if sys.platform == "win32":
         is_admin = ctypes.windll.shell32.IsUserAnAdmin() != 0
         if not is_admin:
-            log.warning("Not running as Administrator — keyboard hook may fail")
+            log.info("Running as a standard user — OK (no administrator rights needed)")
         else:
             log.info("Running as Administrator — OK")
 
-    # List audio devices
-    log.info("Audio devices:")
-    devices = sd.query_devices()
-    default_in = sd.default.device[0]
-    log.info(f"  Default input: device #{default_in}")
-    for i, d in enumerate(devices):
-        if d["max_input_channels"] > 0:
-            log.info(f"  #{i}: {d['name']} (in:{d['max_input_channels']})")
+    # List audio devices (guarded: a broken audio stack must not kill the app)
+    try:
+        log.info("Audio devices:")
+        devices = sd.query_devices()
+        default_in = sd.default.device[0]
+        log.info(f"  Default input: device #{default_in}")
+        for i, d in enumerate(devices):
+            if d["max_input_channels"] > 0:
+                log.info(f"  #{i}: {d['name']} (in:{d['max_input_channels']})")
+    except Exception as e:
+        devices = []
+        log.warning(f"Could not list audio devices (audio stack may be broken): {e}")
 
     # Resolve device/compute: "auto" → detect GPU, explicit config wins
     device = resolve_device()
@@ -1213,8 +1471,11 @@ def main():
     # degrades to the default instead of breaking, replugging is picked up,
     # and a machine with no mic at all keeps the app alive with a tray hint.
     mic_state = {"dev": None, "name": "System default", "ok": False, "is_default": True,
-                 "from_pref": False, "rate": SAMPLE_RATE}
+                 "from_pref": False, "rate": SAMPLE_RATE, "shown_name": None}
     stream_ref = {"stream": None}
+    # Meeting recording (F3): long capture to a WAV file, transcribed on stop.
+    meeting = {"active": False, "frames": [], "wav": None, "path": None, "started": 0.0}
+    silent_hint = {"at": 0.0}
 
     # ── State ───────────────────────────────────────────────
     recording = {"active": False, "frames": [], "lock": threading.Lock()}
@@ -1249,11 +1510,18 @@ def main():
 
     # ── Audio ───────────────────────────────────────────────
     def audio_callback(indata, frames, time_info, status):
+        # feed the level bar (portaudio thread: only cheap math here)
+        block = indata[:, 0]
+        overlay["level"] = float(np.sqrt(np.mean(block ** 2)))
         if recording["active"]:
             recording["frames"].append(indata.copy())
-            # feed the level bar (portaudio thread: only cheap math here)
-            block = indata[:, 0]
-            overlay["level"] = float(np.sqrt(np.mean(block ** 2)))
+        if meeting["active"]:
+            meeting["frames"].append(indata.copy())
+            if meeting["wav"] is not None:
+                try:
+                    meeting["wav"].writeframes((block * 32767.0).astype(np.int16).tobytes())
+                except Exception:
+                    pass
 
     def play_beep(freq, dur=0.12, kind=None):
         """Non-blocking beep; a worker thread so winsound never stalls the hook.
@@ -1385,6 +1653,7 @@ def main():
 
         cands = pref + dflt_pref + [(None, "System default")] + others
 
+        _t0 = time.time()
         cur = stream_ref["stream"]
         cur_alive = cur is not None and mic_state["ok"] and getattr(cur, "active", True)
         if cur is not None and not cur_alive:
@@ -1483,6 +1752,13 @@ def main():
                         log.info(f"Audio stream opened: {name} @ {rate} Hz (native, will resample)")
                     else:
                         log.info(f"Audio stream opened: {name} @ {rate} Hz")
+                log.info(f"Mic opened in {time.time() - _t0:.3f}s")
+                if mic_state["name"] != mic_state.get("shown_name"):
+                    mic_state["shown_name"] = mic_state["name"]
+                    try:
+                        update_history_menu()
+                    except Exception:
+                        pass
                 return True
 
         # Nothing opened. If we still HOLD a live stream, keep using it: an
@@ -1507,7 +1783,8 @@ def main():
         recording["active"] = False
         overlay["visible"] = False
         play_beep(440, 0.15, "stop")
-        close_stream()  # release the mic immediately — other apps can use it
+        if not meeting["active"]:
+            close_stream()  # release the mic immediately — other apps can use it
         set_tray(False, "Transcribing...")
         log.info("Transcribing...")
 
@@ -1550,11 +1827,21 @@ def main():
                 return
             if peak < 0.01:
                 log.warning("Audio is SILENT — wrong mic or muted?")
+                _now = time.time()
+                if _now - silent_hint["at"] > 300:
+                    silent_hint["at"] = _now
+                    try:
+                        if icon_ref["icon"]:
+                            icon_ref["icon"].notify(
+                                "Похоже, не тот микрофон — выберите в Microphone", "VoiceButton")
+                    except Exception:
+                        pass
                 set_tray(False, "Ready")
                 return
 
             text = engine.transcribe(audio)
-            log.info(f">> {text}")
+            if LOG_TEXTS:
+                log.info(f">> {text}")
 
             if text:
                 history["items"].append(text)
@@ -1569,6 +1856,90 @@ def main():
         except Exception:
             log.exception("Transcription failed — hotkeys kept alive")
             set_tray(False, "Error (see log)")
+
+    def _save_meeting_text(path, result):
+        txt = Path(path).with_suffix(".txt")
+        txt.write_text(result["text"] or "", encoding="utf-8")
+        js = Path(path).with_suffix(".json")
+        js.write_text(json.dumps({"file": str(path), "text": result["text"],
+                                  "segments": result["segments"]},
+                                 ensure_ascii=False, indent=1), encoding="utf-8")
+        log.info(f"Meeting transcription saved: {txt}")
+
+    def _meeting_worker():
+        try:
+            wav = meeting["path"]
+            if not wav or not Path(wav).exists():
+                set_tray(False, "Ready")
+                return
+            audio, sr = load_audio(wav)
+            result = _run_with_progress(
+                "VoiceButton — распознавание встречи",
+                lambda prog: transcribe_long(audio, sr, engine, prog))
+            _save_meeting_text(Path(wav), result)
+            set_tray(False, "Ready")
+            log.info(f"Meeting done: {len(result['text'])} chars")
+        except Exception:
+            log.exception("Meeting transcription failed")
+            set_tray(False, "Error (see log)")
+
+    def start_meeting():
+        if recording["active"]:
+            log.warning("Cannot start a meeting while a dictation is in progress")
+            return False
+        if not ensure_stream():
+            return False
+        d = Path(MEETING_DIR)
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            log.error(f"Cannot create meeting folder {d}: {e}")
+            return False
+        import wave as _wave
+        wav = d / f"meeting-{time.strftime('%Y%m%d-%H%M%S')}.wav"
+        wf = _wave.open(str(wav), "wb")
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(mic_state.get("rate", SAMPLE_RATE)))
+        meeting.update(active=True, frames=[], wav=wf, path=wav, started=time.time())
+        play_beep(880, 0.10)
+        set_tray(True, "● Meeting recording…")
+        log.info(f"Meeting recording started: {wav} @ {mic_state.get('rate')} Hz")
+        update_history_menu()
+        return True
+
+    def stop_meeting():
+        if not meeting["active"]:
+            return
+        meeting["active"] = False
+        if meeting["wav"] is not None:
+            try:
+                meeting["wav"].close()
+            except Exception:
+                pass
+            meeting["wav"] = None
+        if not recording["active"]:
+            close_stream()
+        set_tray(False, "Transcribing meeting…")
+        log.info(f"Meeting recording stopped: {meeting['path']} "
+                 f"({time.time() - meeting['started']:.0f}s)")
+        update_history_menu()
+        threading.Thread(target=_meeting_worker, daemon=True).start()
+
+    def on_meeting_toggle(_icon=None, _item=None):
+        if meeting["active"]:
+            stop_meeting()
+        else:
+            start_meeting()
+
+    def on_transcribe_file(_icon=None, _item=None):
+        open_transcribe_window(engine)
+
+    def on_open_log(_icon=None, _item=None):
+        try:
+            os.startfile(os.path.dirname(LOG_FILE))
+        except Exception as e:
+            log.error(f"Could not open log folder: {e}")
 
     def _foreground_info():
         """pid / exe / title of the window the paste will land in (diagnostics)."""
@@ -1656,8 +2027,10 @@ def main():
             state["mode"] = "idle"
             return
 
-        # Normal push-to-talk start
+        # Normal push-to-talk start (auto-repeat fires 'down' again while held —
+        # the state guard swallows it; log only the real press, not 18 lines/s)
         if state["mode"] == "idle":
+            log.info("[hotkey] ptt-press")
             if not ensure_stream():
                 return  # no mic at all — tray already says so
             start_recording()
@@ -1692,7 +2065,8 @@ def main():
         i = history["index"] % len(items)
         text = items[len(items) - 1 - i]
         history["index"] = i + 1
-        log.info(f"History paste ({i + 1}/{len(items)} back): {text[:60]}")
+        if LOG_TEXTS:
+            log.info(f"History paste ({i + 1}/{len(items)} back): {text[:60]}")
         paste_text(text)
 
     # ── Mic level overlay ───────────────────────────────────
@@ -1708,6 +2082,7 @@ def main():
         canvas = tk.Canvas(root, width=W, height=H, bg="#1c1c1c", highlightthickness=0)
         canvas.pack()
         bar = canvas.create_rectangle(0, 0, 0, H, fill="#39d353", width=0)
+        txt = canvas.create_text(W // 2, H // 2, text="", fill="#f85149", font=("Segoe UI", 8, "bold"))
 
         root.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -1719,13 +2094,20 @@ def main():
             # speech rms ~0.05-0.15 -> scale x8 so normal voice fills the bar
             lvl = min(1.0, overlay["level"] * 8.0)
             w = int(W * lvl)
-            canvas.coords(bar, 0, 0, w, H)
-            canvas.itemconfigure(bar, fill="#f85149" if lvl >= 0.98 else "#39d353")
-            if overlay["visible"] and not shown["v"]:
+            if meeting["active"]:
+                _el = int(time.time() - meeting["started"])
+                canvas.itemconfigure(txt, text=f"● REC  {_el // 60:02d}:{_el % 60:02d}")
+                canvas.coords(bar, 0, 0, 0, H)
+            else:
+                canvas.itemconfigure(txt, text="")
+                canvas.coords(bar, 0, 0, w, H)
+                canvas.itemconfigure(bar, fill="#f85149" if lvl >= 0.98 else "#39d353")
+            visible = overlay["visible"] or meeting["active"]
+            if visible and not shown["v"]:
                 root.deiconify()
                 root.attributes("-topmost", True)
                 shown["v"] = True
-            elif not overlay["visible"] and shown["v"]:
+            elif not visible and shown["v"]:
                 root.withdraw()
                 shown["v"] = False
             root.after(50, tick)
@@ -1752,19 +2134,23 @@ def main():
     # Bind hotkeys — wrapped so an exception in a hook callback (which runs
     # in the keyboard listener thread and would otherwise be silently swallowed)
     # logs its entry and error instead of killing the hotkeys.
-    def _safe_hotkey(name, fn):
+    def _safe_hotkey(name, fn, log_each=True):
         def _wrapped(event):
             try:
-                log.info(f"[hotkey] {name}")
+                if log_each:
+                    log.info(f"[hotkey] {name}")
                 fn(event)
             except Exception as e:
                 log.error(f"Hotkey handler {name} failed: {e}", exc_info=True)
         return _wrapped
 
-    keyboard.on_press_key(HOTKEY, _safe_hotkey("ptt-press", on_press), suppress=False)
+    keyboard.on_press_key(HOTKEY, _safe_hotkey("ptt-press", on_press, log_each=False), suppress=False)
     keyboard.on_release_key(HOTKEY, _safe_hotkey("ptt-release", on_release), suppress=False)
     keyboard.on_press_key(CONTINUOUS_HOTKEY, _safe_hotkey("continuous", on_continuous), suppress=False)
     keyboard.on_press_key(HISTORY_KEY, _safe_hotkey("history", on_history), suppress=False)
+    if MEETING_HOTKEY:
+        keyboard.on_press_key(MEETING_HOTKEY, _safe_hotkey("meeting", on_meeting_toggle), suppress=False)
+        log.info(f"Meeting hotkey: {MEETING_HOTKEY.upper()}")
 
     log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
              f"{HISTORY_KEY.upper()} pastes history.")
@@ -1782,6 +2168,15 @@ def main():
                 s.close()
         except Exception:
             pass
+        if meeting["active"]:
+            meeting["active"] = False
+            if meeting["wav"] is not None:
+                try:
+                    meeting["wav"].close()
+                except Exception:
+                    pass
+            meeting["wav"] = None
+            log.info(f"Meeting recording saved (transcription skipped on exit): {meeting['path']}")
         keyboard.unhook_all()
         icon.stop()
 
@@ -1965,8 +2360,10 @@ def main():
         reps.sort(key=str.lower)
 
         items = [pystray.MenuItem(f"Current: {mic_state['name']}", None, enabled=False)]
+        _shown = mic_state["name"] if mic_state["name"] != "System default" else ""
+        _default_label = f"System default — {_shown}" if _shown else "System default"
         if mic_state["is_default"]:
-            items.append(pystray.MenuItem("System default (current)", None, enabled=False))
+            items.append(pystray.MenuItem(_default_label + "  (current)", None, enabled=False))
         else:
             items.append(pystray.MenuItem("System default", _make_ini_switch("audio", "mic", "")))
         items.append(pystray.Menu.SEPARATOR)
@@ -2010,6 +2407,11 @@ def main():
             items.append(pystray.MenuItem("Model", pystray.Menu(*build_model_menu())))
         items += [
             pystray.MenuItem("Microphone", pystray.Menu(*build_mic_menu())),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Распознать файл…", on_transcribe_file),
+            pystray.MenuItem("■ Остановить запись" if meeting["active"] else "Записать встречу",
+                             on_meeting_toggle),
+            pystray.MenuItem("Открыть папку с журналом", on_open_log),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Beeps", pystray.Menu(*build_beep_menu())),
             pystray.Menu.SEPARATOR,
@@ -2057,6 +2459,37 @@ if __name__ == "__main__":
         wavs = [a for i, a in enumerate(args) if not a.startswith("--") and i not in valued]
         sys.exit(run_selftest(wavs, engine_override=_opt("--engine"),
                               device_override=_opt("--device")))
+    if "--transcribe" in sys.argv:
+        _args = sys.argv[1:]
+        _out = None
+        if "--out" in _args:
+            _i = _args.index("--out")
+            _out = _args[_i + 1]
+            del _args[_i:_i + 2]
+        _files = [a for a in _args if not a.startswith("--")]
+        if not _files:
+            print("Usage: voicebutton.exe --transcribe <file...> [--out <file>]")
+            sys.exit(2)
+        _eng, _dev = _build_engine()
+        _eng.warmup()
+        _ok = True
+        for _f in _files:
+            _p = Path(_f)
+            try:
+                _audio, _sr = load_audio(_p)
+                _res = transcribe_long(_audio, _sr, _eng)
+            except Exception as _e:
+                print(f"{_p}: ERROR {_e}")
+                _ok = False
+                continue
+            _target = Path(_out) if _out else _p.with_suffix(".txt")
+            _target.write_text(_res["text"], encoding="utf-8")
+            _js = Path(_out).with_suffix(".json") if _out else _p.with_suffix(".json")
+            _js.write_text(json.dumps({"file": str(_p), "text": _res["text"],
+                                       "segments": _res["segments"]},
+                                      ensure_ascii=False, indent=1), encoding="utf-8")
+            print(f"{_p} -> {_target} ({len(_res['text'])} chars, {len(_res['segments'])} segments)")
+        sys.exit(0 if _ok else 1)
     # A tray-less crash used to be invisible — the app just vanished (pythonw
     # has no console). Log the traceback and show a dialog before exiting.
     try:
