@@ -23,6 +23,10 @@ Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): Gig
 ## Docs
 - `SETUP_GUIDE.md` (RU) / `SETUP_GUIDE_EN.md` (EN) — step-by-step setup for users: picking the build, first run, troubleshooting; GPU and driver checks only for the Whisper build. Linked from the README header. Keep wording neutral (no "beginners/newbies" framing), formal "вы"/"you" address.
 - `docs/specs/cpu-dictation-quality.md` — why the GigaAM engine exists: bench numbers, sources, decisions.
+- `docs/research/README.md` — pointer only: the research «why the model is this good at 237M params» (`2026-12-15-SUMMARY-pochemu-250mb-i-kak-povtorit.md`
+  + four axis reports: Zapformer 4+11+4, dynamic int8 on MatMul only, teacher-distilled pretraining) left this repo on
+  16.12.2026 for a separate project; the README gives the path. The stdlib ONNX inspectors (`onnx_inspect.py`,
+  `onnx_stacks.py`) live in Hermes skill `small-model-training` (`scripts/`)
 - README section "Our tests" — the owner's own measurements; keep it in sync with new benchmarks.
 
 ## Key Decisions
