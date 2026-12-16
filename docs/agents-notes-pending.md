@@ -2,10 +2,10 @@
 
 This is the full text of `AGENTS.md`. The file is protected: writing to
 it needs an approval that chat sessions cannot give (the prompts time out), so changes drafted
-there go here first. Applied over `../AGENTS.md` on 16.12.2026 from a CLI session — the two are
-in sync. To propose a change from a session that cannot write `AGENTS.md`: edit the text below,
-say so here, and apply it from a session where the approval prompt is visible ("обнови AGENTS.md").
-Everything below the line is the text of `AGENTS.md`.
+there go here first. Applied over `../AGENTS.md` on 16.12.2026; three later edits (the release
+procedure, `docs/releases/`, the v1.6.0 history) are NOT in AGENTS.md yet — the approval prompt
+went unanswered. To propose a change: edit the text below, say so here, and apply it from a session
+where the prompt is visible ("обнови AGENTS.md"). Everything below the line is the text of `AGENTS.md`.
 
 ---
 
@@ -32,7 +32,7 @@ Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): Gig
 - `docs/backlog/BACKLOG.md` — the single priority table (IDs A1–E4; origin, evidence, size S/M/L and status per item); read it before proposing work. `council-framing-2026-12-15.md` is the neutral question put to the council; `council-2026-12-15-architecture.md` holds its verdict and raw answers; `voice-commands-assistant.md` explores command mode (no code)
 - `docs/reports/2026-12-15-audio-devices-audit.md` — can the app start on most computers: endpoint matrix of the home PC, a harness that runs the real `ensure_stream()` against 21 simulated device worlds, ranked risks (mic selection runs inside the keyboard-hook callback; WDM-KS capture is exclusive during a dictation)
 - `docs/habr/fact-pack.md` + `docs/backlog/habr-article.md` — facts, numbers and the plan for the Habr article; the owner writes the text himself by dictation, the agent does not write or edit the prose
-- `docs/releases/` — release notes drafts per version; `release_notes_v160.md` is NOT published yet
+- `docs/releases/` — release notes as published; a new release starts from the previous file (`release_notes_v160.md` = the v1.6.0 body, RU+EN)
 - `docs/agents-notes-pending.md` — the same text as this file, kept for sessions that cannot write the protected `AGENTS.md`: a change drafted there is applied from a session where the approval prompt is visible
 
 ## Key Decisions
@@ -71,7 +71,7 @@ Output: `dist/voicebutton.exe`
 - Verify what got packed: `.venv\Scripts\python.exe scripts/verify_bundle.py dist\voicebutton-cpu.exe dist\voicebutton-medium.exe` (green build log proves nothing). The variant is read from the file name — `*-cpu.exe` must NOT contain CUDA DLLs
 - Then run the frozen build itself: `dist\voicebutton-cpu.exe --selftest` (exit code + `%TEMP%\voicebutton-selftest.json`). Whisper medium on CUDA next to the running tray app fits in 6 GB VRAM (2.7 GB live + 2.7 GB test)
 - Unit tests (no device needed): `.venv\Scripts\python.exe tests\test_units.py`; benchmarks: `scripts\bench_quality.py record|run`, `scripts\bench_compare.py`; mic check: `scripts\mic_probe.py`
-- Commits and pushes go through `git.exe` (the repo is Windows-native, autocrlf=true): WSL git shows every file as modified (phantom EOL diffs). Releases are created through the REST API — `gh` is not logged in; the token comes from `git.exe credential fill` at runtime; a 790 MB asset takes ~3 min and uploads.github.com can stall mid-body (408) — retry
+- Commits and pushes go through `git.exe` (the repo is Windows-native, autocrlf=true): WSL git shows every file as modified (phantom EOL diffs). Releases go through `scripts/release_publish.py` (WSL python3, REST API; `gh` is not logged in): tag on the commit the EXEs were built from → draft → upload with the token from `git.exe credential fill` at runtime (never stored; a 790 MB asset takes ~3 min, 408 → retry) → asset sizes verified against the local files → publish
 
 ## Gotchas
 - Run as Administrator — otherwise keyboard hook silently fails
@@ -127,4 +127,4 @@ Two pre-built EXE variants are distributed via GitHub Releases:
 | voicebutton-cpu.exe | GigaAM-v4 | no GPU | every Windows x64 PC — THE build, recommended for all (100 MB) |
 | voicebutton-medium.exe | Whisper medium | 6 GB+ VRAM | NVIDIA owners who prefer Whisper (~790 MB, CUDA runtime inside) |
 
-Build both via `python build_releases.py` (patches MODEL_SIZE + ENGINE, runs PyInstaller per variant, renames output, restores the source). History: v1.5.0 (15.12.2026) shipped three files including `voicebutton-large.exe`; the owner dropped large the same day — GigaAM-v4 is the main engine everywhere. Before v1.5.0 the released GPU exes were ~100 MB — built before the cuBLAS fix and crashing on the first F9 on machines without the CUDA Toolkit.
+Build both via `python build_releases.py` (patches MODEL_SIZE + ENGINE, runs PyInstaller per variant, renames output, restores the source). History: v1.5.0 (15.12.2026) shipped three files including `voicebutton-large.exe`; the owner dropped large the same day — GigaAM-v4 is the main engine everywhere. v1.6.0 (16.12.2026, tag on eb81375) is the merged tree: cpu + medium built from one source with `build_releases.py --distpath dist_staging`, checked by unit tests, `verify_bundle.py` and `--selftest` on both exes (the CUDA path with Whisper tiny via a temporary ini next to the exe); the large asset was removed from v1.5.0 and branch `local` deleted. Before v1.5.0 the released GPU exes were ~100 MB — built before the cuBLAS fix and crashing on the first F9 on machines without the CUDA Toolkit.
