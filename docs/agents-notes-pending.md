@@ -1,10 +1,11 @@
-# AGENTS.md — proposed update (not applied)
+# AGENTS.md — proposed update
 
-This is the full text meant to replace `AGENTS.md`. The file is protected: writing to
-it needs an approval that the owner could not give from the chat session of 14–15.12.2026
-(the approval prompts timed out). To apply: copy this file over `../AGENTS.md` and commit,
-or tell the agent "обнови AGENTS.md" from a session where the approval prompt is visible.
-Everything below the line is the proposed `AGENTS.md`.
+This is the full text of `AGENTS.md`. The file is protected: writing to
+it needs an approval that chat sessions cannot give (the prompts time out), so changes drafted
+there go here first. Applied over `../AGENTS.md` on 16.12.2026 from a CLI session — the two are
+in sync. To propose a change from a session that cannot write `AGENTS.md`: edit the text below,
+say so here, and apply it from a session where the approval prompt is visible ("обнови AGENTS.md").
+Everything below the line is the text of `AGENTS.md`.
 
 ---
 
@@ -86,7 +87,7 @@ Output: `dist/voicebutton.exe`
 - Do not send synthetic keys or run the model on the hook thread (see "paste off the hook thread" above)
 - GigaAM must never see pure silence or be cut at short pauses: on silence it invents a word, and with VAD splitting at 1 s a breath at a chunk edge came out as "Okay.". `speech_spans()` splits only at pauses ≥ 3 s (2.5 s inside one utterance is handled cleanly)
 - Never add fuzzy matching to term repair: "артикула" is a valid word form, not a misspelled "артикул". New mishearings go into TERM_FIXES / ini `[prompt] fix` as explicit pairs
-- `bench_real_1..3.wav` labels in bench_speed.py are shifted by one file (file 1 is 7 s of silence, file 2 holds phrase 1, file 3 the tail of phrase 2 + phrase 3). Fixed-length recording windows let speech slide out of them; `scripts/bench_quality.py record` starts on speech and stops after 1.3 s of silence — use it for new benchmarks
+- `bench_real_1..3.wav` labels in bench_speed.py are shifted by one file (file 1 is 7 s of silence, file 2 holds phrase 1, file 3 the tail of phrase 2 + phrase 3). Fixed-length recording windows let speech slide out of them; `scripts\bench_quality.py record` starts on speech and stops after 1.3 s of silence — use it for new benchmarks
 - Two lines of development existed in December 2026 (`main` and `local`); they were merged on 15.12.2026 with voicebutton.py taken from `local`. Check `git log --graph` before assuming a fix is missing — it may live on the other line
 
 ## Config (code defaults, overridden by voicebutton.ini)
