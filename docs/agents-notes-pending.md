@@ -2,9 +2,9 @@
 
 This is the full text of `AGENTS.md`. The file is protected: writing to
 it needs an approval that chat sessions cannot give (the prompts time out), so changes drafted
-there go here first. Applied over `../AGENTS.md` on 16.12.2026; three later edits (the release
-procedure, `docs/releases/`, the v1.6.0 history) are NOT in AGENTS.md yet — the approval prompt
-went unanswered. To propose a change: edit the text below, say so here, and apply it from a session
+there go here first. Applied over `../AGENTS.md` on 16.12.2026 twice (the evening run included the
+release procedure, the v1.6.0 history and the owner's decisions of that day); the two files are in
+sync — keep them so. To propose a change: edit the text below, say so here, apply it from a session
 where the prompt is visible ("обнови AGENTS.md"). Everything below the line is the text of `AGENTS.md`.
 
 ---
@@ -30,7 +30,8 @@ Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): Gig
   `onnx_stacks.py`) live in Hermes skill `small-model-training` (`scripts/`)
 - README section "Our tests" — the owner's own measurements; keep it in sync with new benchmarks.
 - `docs/backlog/BACKLOG.md` — the single priority table (IDs A1–G; origin, evidence, size S/M/L and status per item) with the owner's decisions of 16.12.2026 on top; read it before proposing work.
-- `docs/plans/2026-12-16-plan.md` — the implementation plan for the backlog (track 1: `main` → v1.7.0; track 2: `features/longform`); it needs the owner's go before any code change `council-framing-2026-12-15.md` is the neutral question put to the council; `council-2026-12-15-architecture.md` holds its verdict and raw answers; `voice-commands-assistant.md` explores command mode (no code)
+- `docs/plans/2026-12-16-plan.md` — the implementation plan for the backlog (track 1: `main` → v1.7.0; track 2: `features/longform`); it needs the owner's go before any code change
+- `council-framing-2026-12-15.md` is the neutral question put to the council; `council-2026-12-15-architecture.md` holds its verdict and raw answers; `voice-commands-assistant.md` explores command mode (no code)
 - `docs/reports/2026-12-15-audio-devices-audit.md` — can the app start on most computers: endpoint matrix of the home PC, a harness that runs the real `ensure_stream()` against 21 simulated device worlds, ranked risks (mic selection runs inside the keyboard-hook callback; WDM-KS capture is exclusive during a dictation)
 - `docs/habr/fact-pack.md` + `docs/backlog/habr-article.md` — facts, numbers and the plan for the Habr article; the owner writes the text himself by dictation, the agent does not write or edit the prose
 - `docs/releases/` — release notes as published; a new release starts from the previous file (`release_notes_v160.md` = the v1.6.0 body, RU+EN)
