@@ -29,7 +29,8 @@ Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): Gig
   16.12.2026 for a separate project; the README gives the path. The stdlib ONNX inspectors (`onnx_inspect.py`,
   `onnx_stacks.py`) live in Hermes skill `small-model-training` (`scripts/`)
 - README section "Our tests" — the owner's own measurements; keep it in sync with new benchmarks.
-- `docs/backlog/BACKLOG.md` — the single priority table (IDs A1–E4; origin, evidence, size S/M/L and status per item); read it before proposing work. `council-framing-2026-12-15.md` is the neutral question put to the council; `council-2026-12-15-architecture.md` holds its verdict and raw answers; `voice-commands-assistant.md` explores command mode (no code)
+- `docs/backlog/BACKLOG.md` — the single priority table (IDs A1–G; origin, evidence, size S/M/L and status per item) with the owner's decisions of 16.12.2026 on top; read it before proposing work.
+- `docs/plans/2026-12-16-plan.md` — the implementation plan for the backlog (track 1: `main` → v1.7.0; track 2: `features/longform`); it needs the owner's go before any code change `council-framing-2026-12-15.md` is the neutral question put to the council; `council-2026-12-15-architecture.md` holds its verdict and raw answers; `voice-commands-assistant.md` explores command mode (no code)
 - `docs/reports/2026-12-15-audio-devices-audit.md` — can the app start on most computers: endpoint matrix of the home PC, a harness that runs the real `ensure_stream()` against 21 simulated device worlds, ranked risks (mic selection runs inside the keyboard-hook callback; WDM-KS capture is exclusive during a dictation)
 - `docs/habr/fact-pack.md` + `docs/backlog/habr-article.md` — facts, numbers and the plan for the Habr article; the owner writes the text himself by dictation, the agent does not write or edit the prose
 - `docs/releases/` — release notes as published; a new release starts from the previous file (`release_notes_v160.md` = the v1.6.0 body, RU+EN)
@@ -55,7 +56,8 @@ Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): Gig
 - **Native-rate capture** — built-in HD Audio mics may refuse 16 kHz in every host API; the stream then opens at the device's native rate and `resample_to()` band-limits to 16 kHz (FFT; plain interpolation for huge buffers). `open_input_stream()` is a simpler opener used only by the diagnostic scripts
 - **Frozen restart hygiene** — a restarted one-file exe must not inherit the parent's `_MEI*` environment (it would reuse the parent's extraction dir and PIL/_imaging crashes) and must start with the real cwd; `_restart_app()` strips those variables and relaunches the script or the exe itself
 - **`--selftest` flag** — `voicebutton.exe --selftest [wav...] [--engine gigaam|whisper] [--device cpu|cuda]`: loads the engine like startup without tray/hotkeys/single-instance lock, transcribes, writes `%TEMP%\voicebutton-selftest.json`, exit code 0/1. This is how a frozen build is verified
-- **Admin required** — `keyboard` hook needs elevated privileges on Windows
+- **No administrator rights (owner's decision 16.12.2026)** — everyday use runs as a standard user: the hook and the paste work in ordinary windows; Windows blocks a plain program only from windows that run elevated, and that case is out of scope. Until backlog item B7 lands the shortcut still carries the run-as-admin flag and the docs still say «Run as Administrator» — never reintroduce the requirement
+- **Heavy features live on the branch `features/longform`** — file transcription (F1), online-meeting capture (F2), in-person meeting recording (F3). `main` is the working product: never merge the branch without the owner's word, build releases from `main` only
 - **VAD model** — `silero_vad_v6.onnx` must be included in PyInstaller datas (spec file); used by Whisper's vad_filter AND by GigaAM's speech_spans()
 
 ## Build
@@ -74,7 +76,7 @@ Output: `dist/voicebutton.exe`
 - Commits and pushes go through `git.exe` (the repo is Windows-native, autocrlf=true): WSL git shows every file as modified (phantom EOL diffs). Releases go through `scripts/release_publish.py` (WSL python3, REST API; `gh` is not logged in): tag on the commit the EXEs were built from → draft → upload with the token from `git.exe credential fill` at runtime (never stored; a 790 MB asset takes ~3 min, 408 → retry) → asset sizes verified against the local files → publish
 
 ## Gotchas
-- Run as Administrator — otherwise keyboard hook silently fails
+- No administrator rights needed for everyday use (owner's decision 16.12.2026): the hook and the paste work in ordinary windows; only elevated target windows are out of scope. B7 (flip the shortcut flag, the docs and the log line) is still pending in the backlog
 - If "Audio is SILENT" — wrong mic endpoint: pick the mic in the tray, or name it in the ini
 - `vad_filter=True` requires silero_vad onnx in assets — bundled via spec `datas`
 - PyInstaller one-file mode: all DLLs packed into single exe, first run slower (extraction)
