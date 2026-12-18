@@ -13,3 +13,6 @@ nvidia-cuda-runtime-cu12==12.4.127
 # GigaAM-v4 engine for machines without NVIDIA (CPU build): Russian + English,
 # punctuation built in, runs on onnxruntime's CPU provider.
 onnx-asr[cpu]>=0.13
+# Pinned to the versions the stable build bundles (CPU engine speed: ORT 1.26 was 2-3x slower)
+onnxruntime==1.32.0
+numpy==2.5.5
