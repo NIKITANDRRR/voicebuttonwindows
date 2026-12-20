@@ -47,19 +47,19 @@ VoiceButton работает в системном трее и позволяе�
 
 ## Скачать
 
-Одна сборка. Папка onedir (`voicebutton.exe` + `_internal\`, без установщика): распакуйте zip и запустите `voicebutton.exe`.
+**`voicebutton.exe`** — один переносной файл (~53 МБ). Без установщика, ярлыков и записей в реестре: положите в любую папку и запускайте. Удалить программу — удалить файл (и `~/.cache/voicebutton` — кэш модели).
 
-### VoiceButton — `voicebutton.zip`
+### VoiceButton — только процессор
 
 Для **любого** компьютера или ноутбука с Windows, с видеокартой или без.
 
 - Движок: **GigaAM-v4** (русский + английский, пунктуация встроена) через [onnxruntime](https://github.com/istupakov/onnx-asr); модель на 255 МБ скачивается при первом запуске
 - Точность на русском: на уровне Whisper medium — и при этом быстрее, даже когда Whisper работает на видеокарте
-- Размер загрузки: ~55 МБ
+- Размер загрузки: ~53 МБ, один файл
 - Работает на любом x64-процессоре; без драйвера NVIDIA, без CUDA, ничего настраивать не нужно
 
 1. Откройте [Releases](../../releases)
-2. Скачайте `voicebutton.zip`, распакуйте, запустите `voicebutton.exe`.
+2. Скачайте `voicebutton.exe` и запустите (сначала положите его в удобную папку).
 3. **Правой кнопкой → Запуск от имени администратора** (нужен для хука клавиатуры)
 4. Зажмите F9 и говорите
 
@@ -176,23 +176,24 @@ pip install pyinstaller
 pyinstaller voicebutton.spec
 ```
 
-Результат: `dist/voicebutton\voicebutton.exe` (+ `dist/voicebutton\_internal\`) — запускать exe из этой папки
+Результат: `dist/voicebutton.exe` — переносной exe одним файлом
 
 ### Сборка релизов
 
 ```bash
-.venv\Scripts\python.exe build_releases.py          # dist\voicebutton\ + voicebutton.zip
+.venv\Scripts\python.exe build_releases.py          # dist\voicebutton.exe
 ```
 
-Одна сборка, только процессор: `dist\voicebutton\` (папка onedir) и `voicebutton.zip` —
-zip прикладывается к GitHub Release.
+Одна сборка, только процессор: `dist\voicebutton.exe` — переносной exe одним файлом (PyInstaller
+onefile; загрузчик распаковывает ~128 МБ бандла в `%TEMP%\_MEIxxxxxx` при старте и удаляет папку
+при выходе). Этот файл и прикладывается к GitHub Release.
 
 Зелёный лог сборки ничего не говорит о DLL, которые понадобятся во время работы, поэтому
 проверьте артефакт и запустите его:
 
 ```bash
-.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton
-dist\voicebutton\voicebutton.exe --selftest   # exit code 0 + %TEMP%\voicebutton-selftest.json
+.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton.exe
+dist\voicebutton.exe --selftest   # exit code 0 + %TEMP%\voicebutton-selftest.json
 .venv\Scripts\python.exe tests\test_units.py      # 17 unit tests, no device needed
 ```
 

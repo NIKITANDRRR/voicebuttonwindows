@@ -187,11 +187,10 @@ _VAD_SESSION = None
 
 
 def _vad_model_path():
-    if getattr(sys, "frozen", False):
-        base = Path(sys.executable).resolve().parent / "_internal"
-    else:
-        base = Path(__file__).resolve().parent
-    return base / "assets" / "silero_vad_v6.onnx"
+    """assets/silero_vad_v6.onnx: bundled dir when frozen (onefile extracts to
+    sys._MEIPASS, onedir keeps it in _internal\), repo folder otherwise."""
+    base = getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parent
+    return Path(base) / "assets" / "silero_vad_v6.onnx"
 
 
 def _vad_session():

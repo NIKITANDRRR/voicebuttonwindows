@@ -47,19 +47,19 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 
 ## Download
 
-One build. A onedir bundle (`voicebutton.exe` + `_internal\`, no installer): unpack the zip, run `voicebutton.exe`.
+**`voicebutton.exe`** — one portable file (~53 MB). No installer, no shortcuts, no registry entries: put it in any folder and run it. To remove the app, delete the file (and `~/.cache/voicebutton`, the model cache).
 
-### VoiceButton — `voicebutton.zip`
+### VoiceButton — CPU only
 
 For **every** Windows PC or laptop, with or without a graphics card.
 
 - Engine: **GigaAM-v4** (Russian + English, punctuation built in) through [onnxruntime](https://github.com/istupakov/onnx-asr); 255 MB model downloaded on first run
 - Accuracy on Russian: on par with Whisper-medium — and faster than it even on a GPU
-- Size: ~55 MB download
+- Size: ~53 MB, one file
 - Works on any x64 processor; no NVIDIA driver, no CUDA, nothing to configure
 
 1. Go to [Releases](../../releases)
-2. Download `voicebutton.zip`, unpack it, run `voicebutton.exe`.
+2. Download `voicebutton.exe` and run it (put it in a folder of your choice first).
 3. **Right-click → Run as Administrator** (required for the keyboard hook)
 4. Hold F9 and speak
 
@@ -178,22 +178,23 @@ pip install pyinstaller
 pyinstaller voicebutton.spec
 ```
 
-Output: `dist/voicebutton\voicebutton.exe` (+ `dist/voicebutton\_internal\`) — run the exe from that folder
+Output: `dist/voicebutton.exe` — the portable single-file exe
 
 ### Building the releases
 
 ```bash
-.venv\Scripts\python.exe build_releases.py          # dist\voicebutton\ + voicebutton.zip
+.venv\Scripts\python.exe build_releases.py          # dist\voicebutton.exe
 ```
 
-One build, CPU-only: `dist\voicebutton\` (onedir bundle) plus `voicebutton.zip` —
-the zip is the GitHub Release asset.
+One build, CPU-only: `dist\voicebutton.exe` — the portable single-file exe (PyInstaller
+onefile; the bootloader unpacks the ~128 MB bundle into `%TEMP%\_MEIxxxxxx` at start and
+removes it on exit). That file is the GitHub Release asset.
 
 A green build log proves nothing about runtime DLLs, so check the artifact and run it:
 
 ```bash
-.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton
-dist\voicebutton\voicebutton.exe --selftest   # exit code 0 + %TEMP%\voicebutton-selftest.json
+.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton.exe
+dist\voicebutton.exe --selftest   # exit code 0 + %TEMP%\voicebutton-selftest.json
 .venv\Scripts\python.exe tests\test_units.py      # 17 unit tests, no device needed
 ```
 

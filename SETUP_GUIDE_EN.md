@@ -35,26 +35,23 @@ No graphics card is needed: the app never uses a GPU.
 
 ## Step 1. Download the app
 
-The [Releases](https://github.com/NIKITANDRRR/voicebuttonwindows/releases) page has one ready-made file:
+The [Releases](https://github.com/NIKITANDRRR/voicebuttonwindows/releases) page has one file:
 
-| File | For which computer | Model | File size and first download |
-|---|---|---|---|
-| **`voicebutton.zip`** | any computer, no graphics card needed | GigaAM-v4 (Russian, English) | ~55 MB + ~0.25 GB model |
+| File | What it is | Size and first download |
+|---|---|---|
+| **`voicebutton.exe`** | the whole app in one portable file — no installer, no shortcuts, no registry entries | ~53 MB + ~0.25 GB model |
 
-Unpack the zip into any folder (for example `C:\VoiceButton`) and run `voicebutton.exe` from it — the `_internal` folder next to the exe is part of the program, do not move the exe away from it.
+Model: GigaAM-v4 (Russian, English). Any computer, no graphics card needed.
 
 ---
 
 ## Step 2. Run the app
 
-> ⚠️ The app must run as Administrator — otherwise it can't track the F9 key and won't work.
+1. Put `voicebutton.exe` in any folder you like (for example `C:\VoiceButton` or a USB stick).
+2. Double-click it. If Windows SmartScreen asks whether to run: **More info** → **Run anyway**. That's a standard warning for apps outside the store. If your antivirus blocks the file, allow it — the app's source code is open and lives in this repository.
+3. The app has no window: it lives in the tray. To remove it, exit from the tray and delete the file (and `~/.cache/voicebutton`, the model cache).
 
-1. Open the unpacked folder and find `voicebutton.exe`.
-2. Right-click → **Run as administrator**.
-3. If Windows SmartScreen asks whether to run: **More info** → **Run anyway**. That's a standard warning for apps outside the store.
-4. If your antivirus blocks the file, allow it — the app's source code is open and lives in this repository.
-
-To always run elevated: right-click the file → **Properties** → **Compatibility** tab → check **"Run this program as an administrator"** → **OK**.
+> On most systems the app works without administrator rights. If F9 does not react, right-click `voicebutton.exe` → **Run as administrator**.
 
 ---
 

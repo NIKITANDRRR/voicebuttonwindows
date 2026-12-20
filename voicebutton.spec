@@ -59,8 +59,9 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
+    a.binaries,
+    a.datas,
     [],
-    exclude_binaries=True,   # onedir: DLLs/data go to _internal, not inside the exe
     name='voicebutton',
     debug=False,
     bootloader_ignore_signals=False,
@@ -77,17 +78,9 @@ exe = EXE(
     entitlements_file=None,
 )
 
-# onedir bundle: dist\voicebutton\voicebutton.exe + dist\voicebutton\_internal\.
-# onefile unpacked ~280 MB into %TEMP%\_MEIxxxxx on EVERY start (1.5-2.5 s of
-# copying, plus up to 12 s of antivirus scan on a fresh exe) before the tray
-# icon appeared. With onedir the start is ~1.4 s warm / ~8 s cold.
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=True,
-    upx_exclude=['onnxruntime.dll', 'onnxruntime_providers_shared.dll',
-                 'onnxruntime_pybind11_state.pyd'],
-    name='voicebutton',
-)
+# Portable ONE-FILE exe: dist\voicebutton.exe — the only artifact to hand to
+# another computer. No installer, no shortcuts, no registry entries. The
+# PyInstaller bootloader unpacks the ~128 MB bundle into %TEMP%\_MEIxxxxxx at
+# start and removes the folder on a normal exit (a killed process leaves it
+# behind). An onedir bundle (exe + _internal\) starts faster — ~1.4 s warm vs
+# ~3-4 s for onefile — but is 1144 files instead of one.
