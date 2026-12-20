@@ -1,18 +1,13 @@
 # VoiceButton — per-machine config (optional).
 # Copy to voicebutton.ini next to voicebutton.py (or next to the exe)
 # and uncomment what you want to override. Missing keys = code defaults
-# (medium model, auto GPU detect, Russian, F9/F10, system default mic).
+# (GigaAM-v4 on CPU, Russian, F9/F10/F8/F11, system default mic).
 # voicebutton.ini itself is gitignored — each machine keeps its own.
 
 [model]
-# size = medium          ; tiny / base / small / medium / large-v2 / large-v3
-# engine = auto          ; auto (GigaAM without NVIDIA, Whisper on CUDA) / gigaam / whisper
 # gigaam = gigaam-v4-e2e-rnnt  ; GigaAM engine model (Russian + English, punctuation built in, ~255 MB)
-# device = auto          ; auto (detect GPU) / cuda / cpu
-# compute = auto         ; auto (int8_float16 on GPU, int8 on CPU) / float16 / int8 ...
-# beam = 5               ; 1 = fastest, 5 = most accurate
 # language = ru          ; ru / auto
-# cache_dir =            ; empty = HuggingFace default
+# cache_dir =            ; empty = default cache (~/.cache/voicebutton)
 
 [audio]
 # mic =                  ; empty = system default input (works on any PC);
@@ -39,12 +34,10 @@
                          ; (press again to stop; pause/finish buttons on the overlay)
 
 [prompt]
-# Punctuation sample + terms are combined into Whisper's initial prompt (~224 tokens).
-# For the GigaAM engine the same terms are restored after transcription (exact match,
-# no fuzzy rewriting) — e.g. "метраникс" -> "Метраникс".
-# initial_prompt = Привет, как дела? Это пример текста с запятыми, точками и вопросительными знаками.
+# Domain terms are restored after transcription (exact match, no fuzzy rewriting) —
+# e.g. "метраникс" -> "Метраникс".
 # terms = Метраникс, Метран, ПГ Метран, КМ, ЧЗ, ЧЦЗ, ТЭО, ТФВС, САКВ, САК, ФИО, артикул
-# Known mishearings repaired after transcription (GigaAM): misheard=correct pairs,
+# Known mishearings repaired after transcription: misheard=correct pairs,
 # added to the built-ins (скв=САКВ, сакаве=САКВ, тфлс=ТФВС, тфс=ТФВС, метроникс=Метраникс...).
 # fix = посаг=САКВ
 

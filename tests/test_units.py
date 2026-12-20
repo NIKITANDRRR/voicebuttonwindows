@@ -95,24 +95,31 @@ def test_punctuate_pauses():
                                                 end_timestamps=None)) == "Привет"
 
 
-def test_resolve_engine():
-    saved = vb.ENGINE
-    try:
-        vb.ENGINE = "auto"
-        assert vb.resolve_engine("cpu") == "gigaam"
-        assert vb.resolve_engine("cuda") == "whisper"
-        vb.ENGINE = "whisper"
-        assert vb.resolve_engine("cpu") == "whisper"
-        vb.ENGINE = "gigaam"
-        assert vb.resolve_engine("cuda") == "gigaam"
-    finally:
-        vb.ENGINE = saved
-
-
 def test_speech_spans_silence_is_empty():
-    # Silero VAD (bundled with faster-whisper) finds no speech in pure silence,
+    # Silero VAD (assets/silero_vad_v6.onnx) finds no speech in pure silence,
     # so GigaAM never sees it and cannot invent words there
     assert vb.speech_spans(np.zeros(vb.SAMPLE_RATE * 5, dtype=np.float32)) == []
+
+
+def test_speech_spans_assembles_spans_from_probs():
+    # Drive the span state machine with a synthetic Silero probability curve:
+    # 1 s silence, 2 s speech, 4 s silence (>= 3 s pause -> split), 1 s speech,
+    # 1 s silence.  The real model's output for synthetic tones is ~0.3 (see the
+    # silence test), so the curve is injected instead of synthesising speech.
+    sr, w = vb.SAMPLE_RATE, 512
+    probs = np.zeros(sr * 9 // w, dtype=np.float32)
+    probs[int(sr * 1 / w):int(sr * 3 / w)] = 0.9
+    probs[int(sr *7 / w):int(sr * 8 / w)] = 0.9
+    orig = vb._vad_probs
+    vb._vad_probs = lambda audio, **kw: probs[: len(audio) // w]
+    try:
+        spans = vb.speech_spans(np.zeros(sr * 9, dtype=np.float32))
+    finally:
+        vb._vad_probs = orig
+    assert len(spans) == 2, spans
+    tol = int(sr * 0.2)
+    assert spans[0][0] < sr * 1 and abs(spans[0][1] - sr * 3) < tol
+    assert abs(spans[1][0] - sr * 7) < tol and spans[1][1] == sr * 9
 
 
 def test_paste_lcid_follows_language_and_override():

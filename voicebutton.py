@@ -23,18 +23,11 @@ from pathlib import Path
 import numpy as np
 
 # ── Config ──────────────────────────────────────────────
-MODEL_SIZE = "medium"       # tiny/base/small/medium/large-v2/large-v3
-# Recognition engine. "auto": GigaAM on a machine without NVIDIA, Whisper on
-# CUDA. "gigaam" / "whisper" force one (the CPU release is built with gigaam).
-ENGINE = "auto"
 GIGAAM_MODEL = "gigaam-v4-e2e-rnnt"  # onnx-asr model: Russian + English, punctuation built in
 GIGAAM_QUANT = "int8"       # int8 (~255 MB)
-DEVICE = "auto"             # "auto" (detect GPU), "cuda" or "cpu"
-COMPUTE_TYPE = "auto"       # "auto" (float16 on GPU, int8 on CPU) or explicit
-SAMPLE_RATE = 16000         # whisper expects 16kHz
+SAMPLE_RATE = 16000         # GigaAM expects 16 kHz
 MIC_DEVICE = None           # None = system default input (works on ANY machine), or substring match e.g. "Jabra"
 LANGUAGE = "ru"             # "ru" = force Russian, "auto" = detect
-BEAM_SIZE = 5               # beam search width
 HOTKEY = "f9"               # push-to-talk key (hold to record)
 CONTINUOUS_HOTKEY = "f10"   # continuous mode toggle (press once)
 HISTORY_KEY = "f8"          # paste from history (repeated presses go further back)
@@ -48,12 +41,8 @@ PASTE_LOCALE = "auto"       # CF_LOCALE of the pasted text: auto = from LANGUAGE
 PASTE_FORMAT = "auto"       # auto = CF_HTML + text (language + zero letter-spacing) | text = plain text
 KEEP_OPEN_S = 0.0           # seconds to keep the mic stream open after a dictation (0 = close at once)
 
-# Initial prompt gives Whisper a hint to add punctuation in Russian.
-# Without it, Whisper often omits commas and periods in dictation.
-INITIAL_PROMPT = "Привет, как дела? Это пример текста с запятыми, точками и вопросительными знаками."
-
 # Domain terms the recognizer tends to mangle (company names, jargon).
-# Appended to the initial prompt — fixes e.g. "Metronics" for "Метраникс".
+# The canonical spelling is restored after transcription.
 VOCABULARY = ["Метраникс", "Метран", "ПГ Метран", "КМ", "ЧЗ", "ЧЦЗ", "ТЭО", "ТФВС", "САКВ", "САК", "ФИО", "артикул"]
 
 # Known mishearings of domain terms, repaired after GigaAM transcription.
@@ -69,29 +58,7 @@ LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton.log")
 LOG_MAX_BYTES = 1_048_576  # 1 MB per file
 LOG_BACKUP_COUNT = 3       # keep last 3 rotated files (4 MB total max)
 
-# Model info — used for VRAM checks and first-run download messages.
-# VRAM includes model weights + inference overhead (beam search, KV cache).
-VRAM_MIN_GB = {
-    "tiny": 1,
-    "base": 1,
-    "small": 2,
-    "medium": 5,
-    "large-v2": 10,
-    "large-v3": 10,
-}
-# Approximate download size (ctranslate2 float16 format).
-MODEL_DOWNLOAD_GB = {
-    "tiny": 0.07,
-    "base": 0.14,
-    "small": 0.30,
-    "medium": 1.5,
-    "large-v2": 3.0,
-    "large-v3": 3.0,
-    "gigaam-v4-e2e-rnnt": 0.26,
-}
-# Where to store downloaded models. None = HuggingFace default:
-#   Windows: C:\Users\<user>\.cache\huggingface\hub\
-#   Linux:   ~/.cache/huggingface/hub/
+# Where to store downloaded models. None = default cache (~/.cache/voicebutton).
 MODEL_CACHE_DIR = None
 # ────────────────────────────────────────────────────────
 
@@ -111,19 +78,18 @@ if LOG_FILE:
     log.addHandler(fh)
 
 # ── External config file (voicebutton.ini) ───────────────
-# Optional per-machine overrides, so repo code and installed copies
-# never diverge: work laptop can run small/cpu while home PC runs
-# medium/cuda — same code, different ini. See voicebutton.ini.example.
+# Optional per-machine overrides, so repo code and installed copies never
+# diverge (mic, hotkeys, terms, cache dir) — same code, different ini.
+# See voicebutton.ini.example.
 CONFIG_FILE = Path(
     sys.executable if getattr(sys, "frozen", False) else __file__
 ).with_suffix(".ini")
 
 
 def _load_config_file():
-    global MODEL_SIZE, DEVICE, COMPUTE_TYPE, BEAM_SIZE, LANGUAGE, MIC_DEVICE
-    global ENGINE, GIGAAM_MODEL, TERM_FIXES
+    global LANGUAGE, MIC_DEVICE, GIGAAM_MODEL, TERM_FIXES
     global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, FILE_HOTKEY
-    global INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
+    global VOCABULARY, MODEL_CACHE_DIR
     global SOUND_FEEDBACK, OVERLAY_ENABLED, BEEP_START, BEEP_STOP
     global PASTE_LOCALE, PASTE_FORMAT, KEEP_OPEN_S
 
@@ -136,16 +102,7 @@ def _load_config_file():
         return
     log.info(f"Config loaded: {CONFIG_FILE}")
 
-    MODEL_SIZE = parser.get("model", "size", fallback=MODEL_SIZE)
-    DEVICE = parser.get("model", "device", fallback=DEVICE).lower()
-    COMPUTE_TYPE = parser.get("model", "compute", fallback=COMPUTE_TYPE).lower()
-    _engine = parser.get("model", "engine", fallback=ENGINE).strip().lower()
-    if _engine in ("auto", "gigaam", "whisper"):
-        ENGINE = _engine
-    else:
-        log.warning(f"Unknown engine '{_engine}' in {CONFIG_FILE} — keeping '{ENGINE}'")
     GIGAAM_MODEL = parser.get("model", "gigaam", fallback=GIGAAM_MODEL).strip() or GIGAAM_MODEL
-    BEAM_SIZE = parser.getint("model", "beam", fallback=BEAM_SIZE)
     _lang = parser.get("model", "language", fallback=LANGUAGE).strip().lower()
     LANGUAGE = None if _lang in ("", "auto") else _lang
 
@@ -171,9 +128,6 @@ def _load_config_file():
     PASTE_LOCALE = parser.get("paste", "locale", fallback=PASTE_LOCALE).strip().lower()
     PASTE_FORMAT = parser.get("paste", "format", fallback=PASTE_FORMAT).strip().lower()
 
-    _prompt = parser.get("prompt", "initial_prompt", fallback="").strip()
-    if _prompt:
-        INITIAL_PROMPT = _prompt
     _terms = parser.get("prompt", "terms", fallback="").strip()
     if _terms:
         VOCABULARY = [t.strip() for t in _terms.split(",") if t.strip()]
@@ -184,14 +138,6 @@ def _load_config_file():
     _cache = parser.get("model", "cache_dir", fallback="").strip()
     if _cache:
         MODEL_CACHE_DIR = _cache
-
-
-def build_initial_prompt():
-    """Punctuation sample + domain terms, within Whisper's ~224-token prompt budget."""
-    prompt = INITIAL_PROMPT.strip()
-    if VOCABULARY:
-        prompt += " Термины: " + ", ".join(VOCABULARY) + "."
-    return prompt
 
 
 # ── Domain term repair (GigaAM engine) ──────────────────
@@ -230,17 +176,110 @@ def apply_term_fixes(text):
                    for tok in _WORD_SPLIT.split(text) if tok)
 
 
-# ── Speech segmentation for GigaAM ──────────────────────
+# ── Speech segmentation for GigaAM (Silero VAD via onnxruntime) ──
+# GigaAM invents words on pure silence (7 s of room noise -> "Спасибо."), so
+# silence never reaches the model. The VAD is Silero v6 (MIT, snakers4/silero-vad)
+# — the same silero_vad_v6.onnx that used to come inside faster-whisper — run
+# directly in our existing onnxruntime stack. Only pauses >= 3 s split: GigaAM
+# keeps a whole thought in context and rides out thinking pauses.
 
-def speech_spans(audio, min_silence_ms=3000):
-    """Speech spans [(start, end), ...] in samples, from Silero VAD (shipped
-    with faster-whisper). GigaAM invents words on pure silence, so silence
-    never reaches the model. Only pauses >= 3 s split: GigaAM keeps a whole
-    thought in context and rides out thinking pauses."""
-    from faster_whisper.vad import VadOptions, get_speech_timestamps
-    return [(s["start"], s["end"]) for s in get_speech_timestamps(
-        audio, VadOptions(min_silence_duration_ms=min_silence_ms,
-                          min_speech_duration_ms=300, speech_pad_ms=150))]
+_VAD_SESSION = None
+
+
+def _vad_model_path():
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent / "_internal"
+    else:
+        base = Path(__file__).resolve().parent
+    return base / "assets" / "silero_vad_v6.onnx"
+
+
+def _vad_session():
+    """Lazy onnxruntime session for the 1.2 MB Silero VAD model in assets/."""
+    global _VAD_SESSION
+    if _VAD_SESSION is None:
+        import onnxruntime
+        opts = onnxruntime.SessionOptions()
+        opts.inter_op_num_threads = 1
+        opts.intra_op_num_threads = 1
+        opts.enable_cpu_mem_arena = False
+        opts.log_severity_level = 4
+        _VAD_SESSION = onnxruntime.InferenceSession(
+            str(_vad_model_path()), providers=["CPUExecutionProvider"], sess_options=opts)
+    return _VAD_SESSION
+
+
+def _vad_probs(audio, num_samples=512, context_size=64):
+    """Speech probability per 512-sample window (Silero VAD v6 graph)."""
+    session = _vad_session()
+    padded = np.pad(np.asarray(audio, dtype=np.float32),
+                    (0, num_samples - audio.shape[0] % num_samples))
+    batched = padded.reshape(-1, num_samples)
+    context = batched[..., -context_size:].copy()
+    context[-1] = 0
+    context = np.roll(context, 1, 0)
+    batched = np.concatenate([context, batched], 1).reshape(-1, num_samples + context_size)
+    h = np.zeros((1, 1, 128), dtype=np.float32)
+    c = np.zeros((1, 1, 128), dtype=np.float32)
+    out = []
+    for i in range(0, batched.shape[0], 10000):
+        probs, h, c = session.run(None, {"input": batched[i:i + 10000], "h": h, "c": c})
+        out.append(probs)
+    return np.concatenate(out, axis=0)
+
+
+def speech_spans(audio, min_silence_ms=3000, threshold=0.5,
+                 min_speech_ms=300, speech_pad_ms=150):
+    """Speech spans [(start, end), ...] in samples (Silero VAD, window 512)."""
+    audio = np.asarray(audio, dtype=np.float32).flatten()
+    if audio.size == 0:
+        return []
+    window = 512
+    probs = _vad_probs(audio)
+    neg_threshold = max(threshold - 0.15, 0.01)
+    min_speech = SAMPLE_RATE * min_speech_ms / 1000
+    pad = SAMPLE_RATE * speech_pad_ms / 1000
+    min_silence = SAMPLE_RATE * min_silence_ms / 1000
+    length = len(audio)
+    triggered = False
+    speeches, cur = [], {}
+    temp_end = 0
+    for i, p in enumerate(probs):
+        if p >= threshold and temp_end:
+            temp_end = 0
+        if p >= threshold and not triggered:
+            triggered = True
+            cur["start"] = window * i
+            continue
+        if p < neg_threshold and triggered:
+            if not temp_end:
+                temp_end = window * i
+            if window * i - temp_end < min_silence:
+                continue
+            cur["end"] = temp_end
+            if cur["end"] - cur["start"] > min_speech:
+                speeches.append(cur)
+            cur = {}
+            temp_end = 0
+            triggered = False
+            continue
+    if cur and length - cur["start"] > min_speech:
+        cur["end"] = length
+        speeches.append(cur)
+    for i, sp in enumerate(speeches):
+        if i == 0:
+            sp["start"] = int(max(0, sp["start"] - pad))
+        if i != len(speeches) - 1:
+            silence = speeches[i + 1]["start"] - sp["end"]
+            if silence < 2 * pad:
+                sp["end"] += int(silence // 2)
+                speeches[i + 1]["start"] = int(max(0, speeches[i + 1]["start"] - silence // 2))
+            else:
+                sp["end"] = int(min(length, sp["end"] + pad))
+                speeches[i + 1]["start"] = int(max(0, speeches[i + 1]["start"] - pad))
+        else:
+            sp["end"] = int(min(length, sp["end"] + pad))
+    return [(s["start"], s["end"]) for s in speeches]
 
 
 def _join_utterances(parts):
@@ -288,46 +327,10 @@ def punctuate_pauses(result, min_pause_s=PAUSE_S):
     return "".join(out).strip()
 
 
-# ── Recognition engines ─────────────────────────────────
-
-class WhisperEngine:
-    """faster-whisper: CUDA (int8_float16) or CPU (int8), any language."""
-
-    kind = "whisper"
-
-    def __init__(self, model):
-        self.model = model
-
-    def describe(self):
-        return f"Whisper {MODEL_SIZE}"
-
-    def warmup(self):
-        # faster-whisper is LAZY — iterate the generator to force a forward pass.
-        segments, _ = self.model.transcribe(
-            np.zeros(SAMPLE_RATE, dtype=np.float32),
-            language=LANGUAGE, beam_size=1, vad_filter=False)
-        for _ in segments:
-            pass
-
-    def transcribe(self, audio):
-        segments, _ = self.model.transcribe(
-            audio,
-            language=LANGUAGE,
-            beam_size=BEAM_SIZE,
-            vad_filter=True,
-            initial_prompt=build_initial_prompt(),
-            vad_parameters=dict(
-                min_silence_duration_ms=300,
-                speech_pad_ms=200,
-            ),
-        )
-        return " ".join(seg.text.strip() for seg in segments).strip()
-
+# ── Recognition engine ──────────────────────────────────
 
 class GigaAMEngine:
     """GigaAM via onnxruntime on CPU: Russian + English, punctuation built in."""
-
-    kind = "gigaam"
 
     def __init__(self, model):
         self.model = model
@@ -345,18 +348,6 @@ class GigaAMEngine:
         return apply_term_fixes(_join_utterances([p for p in parts if p]))
 
 
-def resolve_engine(device):
-    """ENGINE 'auto' -> GigaAM on CPU, Whisper on CUDA; explicit value wins."""
-    if ENGINE == "auto":
-        return "gigaam" if device == "cpu" else "whisper"
-    return ENGINE
-
-
-# A build whose default engine is GigaAM is the CPU release: it ships without
-# the CUDA runtime, so Whisper there must stay on CPU. Captured BEFORE the ini
-# is read (the ini may switch engines without changing the build).
-CPU_BUILD = ENGINE == "gigaam"
-
 _load_config_file()
 
 
@@ -369,7 +360,7 @@ def resample_to(audio, src_rate, dst_rate=SAMPLE_RATE):
     LOCAL (30.11): the built-in HD Audio mic refuses 16 kHz in every host API
     (MME error 11 / WASAPI "Invalid sample rate"), so we record at the device's
     native rate and band-limit down to 16 kHz here. FFT keeps the spectrum below
-    the new Nyquist, which is what Whisper expects.
+    the new Nyquist, which is what GigaAM expects.
     """
     if src_rate == dst_rate or len(audio) == 0:
         return audio
@@ -383,38 +374,6 @@ def resample_to(audio, src_rate, dst_rate=SAMPLE_RATE):
     spec = spec[: n_out // 2 + 1]
     out = np.fft.irfft(spec, n=n_out) * (n_out / len(audio))
     return out.astype(np.float32)
-
-
-def detect_device():
-    """Auto-detect best device. Returns (device, compute_type).
-
-    Checks if CUDA is available via ctranslate2 (the backend faster-whisper uses).
-    Falls back to CPU if no NVIDIA driver/CUDA toolkit is installed.
-    """
-    try:
-        import ctranslate2
-        cuda_count = ctranslate2.get_cuda_device_count()
-        if cuda_count > 0:
-            log.info(f"CUDA detected ({cuda_count} device(s)) — using GPU")
-            return ("cuda", "float16")
-        else:
-            log.warning("No CUDA device found via ctranslate2 — falling back to CPU")
-            return ("cpu", "int8")
-    except Exception as e:
-        log.warning(f"CUDA check failed ({e}) — falling back to CPU")
-        return ("cpu", "int8")
-
-
-def resolve_device():
-    """DEVICE config -> "cuda" / "cpu". The CPU release ships without the CUDA
-    runtime, so it never picks CUDA even on a machine that has an NVIDIA GPU."""
-    if DEVICE != "auto":
-        log.info(f"Device from config: {DEVICE}")
-        return DEVICE
-    if CPU_BUILD:
-        log.info("CPU build — device forced to cpu")
-        return "cpu"
-    return detect_device()[0]
 
 
 def open_input_stream(dev, callback):
@@ -452,38 +411,6 @@ def open_input_stream(dev, callback):
         except Exception as e:
             last_err = e
     raise last_err or RuntimeError("no usable input format")
-
-
-def get_vram_mb():
-    """Get GPU VRAM in MB via nvidia-smi. Returns None if unavailable."""
-    try:
-        kwargs = {"capture_output": True, "text": True, "timeout": 5}
-        if sys.platform == "win32":
-            kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
-        result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-            **kwargs,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return int(result.stdout.strip().split("\n")[0])
-    except Exception:
-        pass
-    return None
-
-
-def recommend_model():
-    """Pick a Whisper size that fits the local hardware. Returns (size, reason)."""
-    vram = get_vram_mb()
-    if vram is None:
-        return ("small", "no NVIDIA GPU — small on CPU int8")
-    gb = vram / 1024
-    if gb >= 10:
-        return ("large-v3", f"{gb:.0f} GB VRAM — large-v3 fits")
-    if gb >= 5:
-        return ("medium", f"{gb:.0f} GB VRAM — medium fits")
-    if gb >= 2.5:
-        return ("small", f"{gb:.0f} GB VRAM — small fits")
-    return ("base", f"{gb:.0f} GB VRAM — base fits")
 
 
 def _save_ini_setting(section, key, value):
@@ -755,91 +682,6 @@ def resolve_mic(pref):
         return None, "System default"
 
 
-def _ini_has_model_size():
-    """True if voicebutton.ini has an active (uncommented) model size — i.e. the user already picked one."""
-    try:
-        import configparser
-        parser = configparser.ConfigParser()
-        if not CONFIG_FILE.exists() or not parser.read(CONFIG_FILE, encoding="utf-8"):
-            return False
-        return parser.has_option("model", "size")
-    except Exception:
-        return False
-
-
-def show_model_chooser():
-    """First-run model picker with GPU advice. Returns chosen size or None (keep default).
-
-    Shown BEFORE the default model downloads, so a fresh machine with a weak GPU
-    doesn't pull 1.5 GB of medium first.
-    """
-    import tkinter as tk
-    from tkinter import ttk
-
-    rec, reason = recommend_model()
-    vram = get_vram_mb()
-    sizes = ("tiny", "base", "small", "medium", "large-v2", "large-v3")
-
-    root = tk.Tk()
-    root.title("VoiceButton — choose model")
-    W, H = 480, 330
-    root.resizable(False, False)
-    root.update_idletasks()
-    x = (root.winfo_screenwidth() - W) // 2
-    y = (root.winfo_screenheight() - H) // 2
-    root.geometry(f"{W}x{H}+{x}+{y}")
-
-    tk.Label(root, text="Choose a Whisper model", font=("Segoe UI", 12, "bold")).pack(pady=(14, 4))
-    tk.Label(root, text=f"Your hardware: {reason}", font=("Segoe UI", 10), fg="gray").pack()
-
-    choice = {"size": None}
-    var = tk.StringVar(value=rec)
-
-    frame = tk.Frame(root)
-    frame.pack(pady=8, fill="x")
-    for s in sizes:
-        need = VRAM_MIN_GB.get(s, 0)
-        ok = vram is None or vram >= need * 1024
-        mark = "  ★ recommended" if s == rec else ""
-        label = f"{s}{mark}   — {need} GB VRAM, ~{MODEL_DOWNLOAD_GB.get(s, '?')} GB download"
-        rb = tk.Radiobutton(
-            frame, text=label, variable=var, value=s,
-            state=tk.NORMAL if ok else tk.DISABLED,
-            anchor="w", justify="left",
-        )
-        rb.pack(fill="x", padx=14, pady=1)
-
-    def _ok():
-        choice["size"] = var.get()
-        root.destroy()
-
-    def _default():
-        root.destroy()  # keep code default
-
-    btns = tk.Frame(root)
-    btns.pack(pady=(2, 12))
-    ttk.Button(btns, text="OK", command=_ok).pack(side="left", padx=6)
-    ttk.Button(btns, text="Use default", command=_default).pack(side="left", padx=6)
-
-    root.protocol("WM_DELETE_WINDOW", _default)
-    root.mainloop()
-    return choice["size"]
-
-
-def is_model_cached(model_size):
-    """Check if the Whisper model is already downloaded."""
-    cache_dir = Path.home() / ".cache" / "huggingface" / "hub"
-    if not cache_dir.exists():
-        return False
-    pattern = f"faster-whisper-{model_size}"
-    for d in cache_dir.iterdir():
-        if pattern in d.name.lower():
-            # Verify actual model files exist (not just a partial download)
-            if list(d.rglob("model.bin")) or list(d.rglob("*.safetensors")):
-                return True
-    return False
-
-
 def show_error_dialog(title, message):
     """Show a tkinter error dialog."""
     import tkinter as tk
@@ -850,7 +692,7 @@ def show_error_dialog(title, message):
     root.destroy()
 
 
-def show_loading_window(model_size, downloading, engine="Whisper", label=None):
+def show_loading_window(model_name, downloading=False, engine="", label=None):
     """Show a centered loading window with indeterminate progress bar.
 
     Returns the tk.Tk root. Caller destroys it when done.
@@ -869,29 +711,14 @@ def show_loading_window(model_size, downloading, engine="Whisper", label=None):
     y = (root.winfo_screenheight() - 170) // 2
     root.geometry(f"+{x}+{y}")
 
-    eng = f"{engine} " if engine else ""
-    shown = label or f"{eng}{model_size}"
-    if downloading:
-        dl_gb = MODEL_DOWNLOAD_GB.get(model_size, "?")
-        try:
-            dl_txt = (f"~{dl_gb} GB ≈ {int(round(float(dl_gb) * 1024))} MB"
-                      if float(dl_gb) < 1 else f"~{dl_gb} GB")
-        except (TypeError, ValueError):
-            dl_txt = f"~{dl_gb} GB"
-        line1 = f"Downloading {shown} model ({dl_txt})"
-        line2 = "First run only — please wait."
-    else:
-        line1 = f"Loading {shown} model..."
-        line2 = ""
+    shown = label or model_name
+    line1 = f"Loading {shown} model..."
+    line2 = ""
 
     lbl1 = tk.Label(root, text=line1, font=("Segoe UI", 12, "bold"))
     lbl1.pack(pady=(30, 5))
-    if line2:
-        lbl2 = tk.Label(root, text=line2, font=("Segoe UI", 10), fg="gray")
-        lbl2.pack(pady=(0, 15))
-    else:
-        lbl2 = tk.Label(root, text="", font=("Segoe UI", 10))
-        lbl2.pack(pady=(0, 15))
+    lbl2 = tk.Label(root, text=line2, font=("Segoe UI", 10))
+    lbl2.pack(pady=(0, 15))
 
     progress = ttk.Progressbar(root, mode="indeterminate", length=360)
     progress.pack(pady=(0, 20))
@@ -899,73 +726,6 @@ def show_loading_window(model_size, downloading, engine="Whisper", label=None):
 
     root.update()
     return root
-
-
-def load_model_with_ui(model_size, device, compute_type, download_root):
-    """Load Whisper model with VRAM check + loading window.
-
-    Shows an error dialog and calls sys.exit(1) on failure.
-    """
-    # ── Step 1: VRAM check ──
-    if device == "cuda":
-        vram = get_vram_mb()
-        required_gb = VRAM_MIN_GB.get(model_size, 0)
-        if vram is not None and vram < required_gb * 1024:
-            vram_gb = vram / 1024
-            show_error_dialog(
-                "VoiceButton — Not Enough VRAM",
-                f"Whisper {model_size} requires ~{required_gb} GB VRAM.\n"
-                f"Your GPU has {vram_gb:.0f} GB.\n\n"
-                f"Pick a smaller model: tray menu → Model → choose one\n"
-                f"marked ★ (recommended for your GPU).",
-            )
-            log.error(f"VRAM check failed: {vram_gb:.1f} GB < {required_gb} GB required")
-            sys.exit(1)
-        elif vram is not None:
-            log.info(f"VRAM check OK: {vram / 1024:.1f} GB available, {required_gb} GB required")
-        else:
-            log.warning("Could not query VRAM — proceeding without check")
-
-    # ── Step 2: Check if model needs downloading ──
-    downloading = not is_model_cached(model_size)
-
-    # ── Step 3: Show loading window ──
-    if downloading:
-        log.info(f"First run — downloading model '{model_size}' (~{MODEL_DOWNLOAD_GB.get(model_size, '?')} GB)...")
-    else:
-        log.info(f"Loading cached model '{model_size}'...")
-
-    win = show_loading_window(model_size, downloading)
-
-    # ── Step 4: Load in background thread ──
-    result = {"model": None, "error": None}
-
-    def _load():
-        try:
-            kwargs = dict(device=device, compute_type=compute_type)
-            if download_root:
-                kwargs["download_root"] = download_root
-            result["model"] = __import__("faster_whisper").WhisperModel(model_size, **kwargs)
-        except Exception as e:
-            result["error"] = e
-            log.error(f"Model load error: {e}")
-        finally:
-            win.after(0, win.destroy)
-
-    threading.Thread(target=_load, daemon=True).start()
-    win.mainloop()  # blocks until window is destroyed
-
-    # ── Step 5: Check result ──
-    if result["error"]:
-        err_str = str(result["error"])
-        show_error_dialog(
-            "VoiceButton — Error",
-            f"Failed to load Whisper {model_size}:\n{err_str}",
-        )
-        sys.exit(1)
-
-    log.info("Model loaded.")
-    return result["model"]
 
 
 # ── GigaAM engine loading ────────────────────────────────
@@ -1285,34 +1045,19 @@ def _read_wav16(path):
     return resample_to(audio, sr, SAMPLE_RATE)
 
 
-def run_selftest(wav_paths, engine_override=None, device_override=None):
-    """`voicebutton-cpu.exe --selftest [wav...]` — headless engine check.
+def run_selftest(wav_paths):
+    """`voicebutton.exe --selftest [wav...]` — headless engine check.
 
     Loads the engine like startup (no windows, tray, hotkeys or single-instance
     lock, so it also runs while the app is running), transcribes the WAVs or
     1 s of silence, writes %TEMP%\\voicebutton-selftest.json and returns 0 on
-    success. --engine gigaam|whisper and --device cpu|cuda override the config.
+    success.
     """
-    global ENGINE, DEVICE
-    if engine_override:
-        ENGINE = engine_override
-    if device_override:
-        DEVICE = device_override
     out = Path(tempfile.gettempdir()) / "voicebutton-selftest.json"
     report = {"config": str(CONFIG_FILE), "ok": False, "results": []}
     try:
-        device = resolve_device()
-        kind = resolve_engine(device)
-        if kind == "whisper":
-            from faster_whisper import WhisperModel
-            kwargs = dict(device=device,
-                          compute_type="int8_float16" if device == "cuda" else "int8")
-            if MODEL_CACHE_DIR:
-                kwargs["download_root"] = MODEL_CACHE_DIR
-            eng = WhisperEngine(WhisperModel(MODEL_SIZE, **kwargs))
-        else:
-            eng = GigaAMEngine(_load_gigaam(GIGAAM_MODEL))
-        report.update(engine=eng.describe(), device=device)
+        eng = GigaAMEngine(_load_gigaam(GIGAAM_MODEL))
+        report.update(engine=eng.describe(), device="cpu")
         eng.warmup()
         clips = [(Path(p).name, _read_wav16(p)) for p in wav_paths]
         if not clips:
@@ -1413,7 +1158,6 @@ def acquire_single_instance_lock():
 
 
 def main():
-    global MODEL_SIZE
     import ctypes
     import keyboard
     import sounddevice as sd
@@ -1453,50 +1197,17 @@ def main():
         if d["max_input_channels"] > 0:
             log.info(f"  #{i}: {d['name']} (in:{d['max_input_channels']})")
 
-    # Resolve device/compute: "auto" → detect GPU, explicit config wins
-    device = resolve_device()
-    if COMPUTE_TYPE == "auto":
-        # int8_float16: 3.4x faster than float16 on GTX 16xx with equal quality
-        # (bench 25.11: 18s speech -> 1.7s vs 5.5s, texts identical or better)
-        compute_type = "int8_float16" if device == "cuda" else "int8"
-    else:
-        compute_type = COMPUTE_TYPE
-
-    # Choose and load the engine. GigaAM on CPU (unless forced to Whisper);
-    # Whisper on CUDA (or when forced via [model] engine = whisper).
-    engine_kind = resolve_engine(device)
-    if engine_kind == "whisper":
-        # First run on a new machine: pick a model BEFORE the default one
-        # downloads (fresh machine, nothing cached, nothing chosen in ini yet).
-        if not is_model_cached(MODEL_SIZE) and not _ini_has_model_size():
-            log.info("First run: showing model chooser (nothing cached, no ini choice).")
-            chosen = show_model_chooser()
-            if chosen:
-                MODEL_SIZE = chosen
-                try:
-                    _save_ini_setting("model", "size", chosen)
-                except Exception as e:
-                    log.warning(f"Could not save model choice to ini: {e}")
-        # Load model (with VRAM check + loading window)
-        model = load_model_with_ui(MODEL_SIZE, device, compute_type, MODEL_CACHE_DIR)
-        engine = WhisperEngine(model)
-    else:
-        engine = GigaAMEngine(load_gigaam_with_ui(GIGAAM_MODEL))
+    # GigaAM-v4 on CPU is the only engine: Russian + English, punctuation built in
+    engine = GigaAMEngine(load_gigaam_with_ui(GIGAAM_MODEL))
 
     # Warm up so the first real dictation is not slow (first transcribe
-    # triggers CUDA kernel init / lazy loading — used to cost ~10s).
+    # triggers lazy loading of the onnx sessions).
     try:
         t0 = time.time()
         engine.warmup()
         log.info(f"Engine {engine.describe()} ready, warmed up in {time.time() - t0:.1f}s")
     except Exception as e:
         log.error(f"Warmup failed: {e}")
-
-    # Show notification if running on CPU (no NVIDIA driver)
-    if device == "cpu":
-        cpu_nag = True
-    else:
-        cpu_nag = False
 
     # Mic: resolved DYNAMICALLY, before every recording — preferred device
     # (ini [audio] mic, substring) if present, else the system default input.
@@ -1572,7 +1283,7 @@ def main():
         threading.Thread(target=_b, daemon=True).start()
 
     def _rates_for(dev):
-        """Sample rates to try for a device, best first: 16 kHz (what Whisper
+        """Sample rates to try for a device, best first: 16 kHz (what GigaAM
         wants), then the device's native rate and other common ones. Built-in
         mics often refuse 16 kHz (MME error 11 / WASAPI "Invalid sample rate"),
         so we fall back to the native rate and resample before transcription."""
@@ -1894,7 +1605,7 @@ def main():
             audio = audio.astype(np.float32).flatten()
 
             # Stream may have run at the device's native rate (44.1/48 kHz) —
-            # bring it down to Whisper's 16 kHz before transcribing.
+            # bring it down to GigaAM's 16 kHz before transcribing.
             _rate = mic_state.get("rate", SAMPLE_RATE)
             if _rate != SAMPLE_RATE and len(audio):
                 _before = len(audio)
@@ -2385,14 +2096,6 @@ def main():
             _restart_app(icon)
         return _switch
 
-    def _make_model_switch(size):
-        def _switch(icon, item):
-            if size == MODEL_SIZE:
-                return
-            log.info(f"Model switch: {MODEL_SIZE} -> {size}")
-            _make_ini_switch("model", "size", size)(icon, item)
-        return _switch
-
     def _make_beep_toggle(which):
         """Tray checkbox: switch the start/stop beep on/off live and persist it."""
         def _toggle(icon, item):
@@ -2422,25 +2125,6 @@ def main():
             pystray.MenuItem("Beep at record stop", _make_beep_toggle("stop"),
                              checked=lambda item: BEEP_STOP, enabled=SOUND_FEEDBACK),
         ]
-        return items
-
-    def build_model_menu():
-        """Items for the Model submenu: GPU advice + model picker."""
-        rec, reason = recommend_model()
-        vram = get_vram_mb()
-        items = [
-            pystray.MenuItem(f"Current: Whisper {MODEL_SIZE} ({device})", None, enabled=False),
-            pystray.MenuItem(f"GPU: {reason}", None, enabled=False),
-            pystray.Menu.SEPARATOR,
-        ]
-        for size in ("tiny", "base", "small", "medium", "large-v2", "large-v3"):
-            need = VRAM_MIN_GB.get(size, 0)
-            ok = vram is None or vram >= need * 1024
-            mark = "  ★" if size == rec else ""
-            label = f"{size}{mark}  ({need} GB VRAM, ~{MODEL_DOWNLOAD_GB.get(size, '?')} GB download)"
-            if not ok:
-                label += "  — not enough VRAM"
-            items.append(pystray.MenuItem(label, _make_model_switch(size), enabled=ok and size != MODEL_SIZE))
         return items
 
     def build_mic_menu():
@@ -2515,23 +2199,9 @@ def main():
                 items.append(pystray.MenuItem(name[:48], _make_ini_switch("audio", "mic", name)))
         return items
 
-    def build_engine_menu():
-        """Items for the Engine submenu (switch saves to ini and restarts)."""
-        items = [
-            pystray.MenuItem(f"Current: {engine.describe()} ({device})", None, enabled=False),
-            pystray.Menu.SEPARATOR,
-        ]
-        for kind, label in (("gigaam", "GigaAM-v4 (CPU)"),
-                            ("whisper", f"Whisper {MODEL_SIZE}")):
-            if engine.kind == kind:
-                items.append(pystray.MenuItem(label + "  (current)", None, enabled=False))
-            else:
-                items.append(pystray.MenuItem(label, _make_ini_switch("model", "engine", kind)))
-        return items
-
     def build_menu():
         items = [
-            pystray.MenuItem("VoiceButton", None, enabled=False),
+            pystray.MenuItem(f"VoiceButton — {engine.describe()} (CPU)", None, enabled=False),
             pystray.MenuItem(f"{HOTKEY.upper()} hold = talk, {CONTINUOUS_HOTKEY.upper()} = continuous", None, enabled=False),
             pystray.MenuItem(f"{HISTORY_KEY.upper()} = paste from history ({HISTORY_SIZE} last)", None, enabled=False),
             pystray.MenuItem(f"{FILE_HOTKEY.upper()} = record transcription to a file (transcribations)", None, enabled=False),
@@ -2544,9 +2214,6 @@ def main():
                 sub.append(pystray.MenuItem(label, _make_history_paster(len(history["items"]) - 1 - pos)))
             items.append(pystray.MenuItem("History", pystray.Menu(*sub)))
             items.append(pystray.Menu.SEPARATOR)
-        items.append(pystray.MenuItem("Engine", pystray.Menu(*build_engine_menu())))
-        if engine.kind == "whisper":  # Whisper model picker; GigaAM has one model
-            items.append(pystray.MenuItem("Model", pystray.Menu(*build_model_menu())))
         items += [
             pystray.MenuItem("Microphone", pystray.Menu(*build_mic_menu())),
             pystray.Menu.SEPARATOR,
@@ -2566,11 +2233,7 @@ def main():
             except Exception as e:
                 log.warning(f"History menu update failed: {e}")
 
-    tooltip = "VoiceButton — Ready"
-    if engine.kind == "gigaam":
-        tooltip = f"VoiceButton — {engine.describe()} (CPU)"
-    elif cpu_nag:
-        tooltip = "VoiceButton — CPU mode (no GPU)"
+    tooltip = f"VoiceButton — {engine.describe()} (CPU)"
 
     icon = pystray.Icon(
         "VoiceButton",
@@ -2585,17 +2248,8 @@ def main():
 
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
-        args = sys.argv[1:]
-
-        def _opt(flag):
-            i = args.index(flag) if flag in args else -1
-            return args[i + 1] if 0 <= i < len(args) - 1 else None
-
-        valued = {i + d for f in ("--engine", "--device") if f in args
-                  for i, d in ((args.index(f), 0), (args.index(f), 1))}
-        wavs = [a for i, a in enumerate(args) if not a.startswith("--") and i not in valued]
-        sys.exit(run_selftest(wavs, engine_override=_opt("--engine"),
-                              device_override=_opt("--device")))
+        wavs = [a for a in sys.argv[1:] if not a.startswith("--")]
+        sys.exit(run_selftest(wavs))
     # A tray-less crash used to be invisible — the app just vanished (pythonw
     # has no console). Log the traceback and show a dialog before exiting.
     try:

@@ -1,17 +1,17 @@
 # AGENTS.md — VoiceButton
 
 ## Project
-Push-to-talk voice transcription for Windows. Hold F9, speak, release → text pasted into active window at cursor position. F10 toggles continuous mode. Runs as system tray icon. Clipboard is preserved. The main build runs the GigaAM-v4 model on any processor; a second build runs Whisper on NVIDIA GPUs.
+Push-to-talk voice transcription for Windows. Hold F9, speak, release → text pasted into active window at cursor position. F10 toggles continuous mode. Runs as system tray icon. Clipboard is preserved. CPU-only: the GigaAM-v4 model runs on any processor. The Whisper/faster-whisper engine, the CUDA runtime and the second (GPU) release build were removed on 20.12.2026 (owner's decision).
 
 ## Architecture
 Single-file app: `voicebutton.py`
 
 Flow: keyboard hook → on F9 press the best mic endpoint is opened (`ensure_stream()`: preferred mic across all its host-API endpoints, ranked WDM-KS → WASAPI → DirectSound → MME; system default found through each host API's `default_input_device`; native sample rate when the device refuses 16 kHz) → the start beep fires only after the first audio block arrives (`_arm_start_cue()`) → on release the mic is released (or held `KEEP_OPEN_S` seconds when `[audio] keep_open` is set) and `_transcribe_worker()` transcribes OFF the hook thread → text to clipboard with CF_LOCALE + CF_HTML (`clipboard_set_rich()` / `clipboard_set_text()`, falls back to pyperclip) → `paste_text()` sends Ctrl+V from a worker thread → clipboard restored. F11 = `on_file_hotkey()` → `file_recording_worker()` writes recognised segments into `transcribations\transc_HHMMSS_DDMMYYYY.tsc` until stopped.
 
-Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): GigaAM-v4 via onnx-asr/onnxruntime (CPU, ru+en, punctuation built in) and Whisper via faster-whisper (CUDA int8_float16 or CPU int8, any language). `resolve_engine()`: ENGINE "auto" → GigaAM on CPU, Whisper on CUDA; an explicit value wins.
+Engine: `GigaAMEngine` (onnx-asr / onnxruntime on CPU, ru+en, punctuation built in) — the only one since 20.12.2026. `transcribe(audio)`: Silero VAD gate (`speech_spans()`, own onnxruntime session on `assets/silero_vad_v6.onnx`) → `model_ts.recognize()` per span → `punctuate_pauses()` → `apply_term_fixes()`. No engine/model picker: the tray has Microphone, Beeps, History.
 
 ## Docs
-- `SETUP_GUIDE.md` (RU) / `SETUP_GUIDE_EN.md` (EN) — step-by-step setup for users: picking the build, first run, troubleshooting; GPU and driver checks only for the Whisper build. Linked from the README header. Keep wording neutral (no "beginners/newbies" framing), formal "вы"/"you" address.
+- `SETUP_GUIDE.md` (RU) / `SETUP_GUIDE_EN.md` (EN) — step-by-step setup for users: first run, troubleshooting; no GPU/driver steps (single CPU build). Linked from the README header. Keep wording neutral (no "beginners/newbies" framing), formal "вы"/"you" address.
 - `docs/specs/cpu-dictation-quality.md` — why the GigaAM engine exists: bench numbers, sources, decisions.
 - `docs/research/README.md` — pointer only: the research «why the model is this good at 237M params» (`2026-12-15-SUMMARY-pochemu-250mb-i-kak-povtorit.md`
   + four axis reports: Zapformer 4+11+4, dynamic int8 on MatMul only, teacher-distilled pretraining) left this repo on
@@ -35,52 +35,45 @@ Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): Gig
 - **keep_open** — `KEEP_OPEN_S` (ini `[audio] keep_open`, default 0 = upstream behaviour). >0 keeps the input stream open after a dictation (`_schedule_idle_close()` with a generation token; `ensure_stream()` cancels a pending close). For Bluetooth headsets: every open/close switches A2DP↔HFP (music cuts, hiss, first samples 0.7–2.5 s late). Trade-off: while open the mic is held, exclusive WDM-KS endpoints block other apps
 - **Start beep after the first audio block** — `start_recording()` no longer beeps immediately: `_arm_start_cue()` waits on `recording["first"]` (set in `audio_callback`) for up to 3 s and logs the delay when >0.25 s; the old beep on an HFP endpoint sounded before any audio existed and the first word was lost. A stop before audio cancels the cue (generation counter `recording["gen"]`)
 - **Mic menu: single-line pretty names, model-string matching** — WDM-KS hands-free endpoints carry a driver path and CRLF inside the name (`Головной телефон (@System32\drivers\bthhfenum.sys,…;(Baseus Bowie H1s))`): the menu used to show `@System32\drivers\bthhfenum.sy` and saving that name to the ini wrote a multiline value (broken ini). `_pretty_mic_name()` collapses whitespace and shows `Hands-Free (Baseus Bowie H1s)`; `_mic_model()` extracts the model string and `ensure_stream()` matches the ini preference by it too, so every endpoint of that mic (WDM-KS included) is still found. `_save_ini_setting()` now collapses any value to one line
-- **onedir bundles** — the spec uses `COLLECT` (`exclude_binaries=True`): `dist\voicebutton\voicebutton.exe` + `_internal\`. onefile unpacked ~280 MB into `%TEMP%\_MEIxxxxx` on every start (1.5–2.5 s copy + up to 12 s antivirus scan on a fresh exe) before the tray icon appeared; onedir starts in ~1.4 s warm. `build_releases.py` produces `dist\voicebutton-cpu\` / `voicebutton-medium\` plus a zip of each (the zip is the release asset)
+- **onedir bundle** — the spec uses `COLLECT` (`exclude_binaries=True`): `dist\voicebutton\voicebutton.exe` + `_internal\`. onefile unpacked ~280 MB into `%TEMP%\_MEIxxxxx` on every start (1.5–2.5 s copy + up to 12 s antivirus scan on a fresh exe) before the tray icon appeared; onedir starts in ~1.4 s warm. `build_releases.py` produces `dist\voicebutton\` plus `voicebutton.zip` (the zip is the release asset)
 - **Mic level overlay + beeps** — tkinter topmost bar (bottom-right) fed by RMS in the portaudio callback; green = voice, red = clipping. `SOUND_FEEDBACK` is the master switch, `BEEP_START` / `BEEP_STOP` switch the 880 Hz start and 440 Hz stop beeps separately (ini [feedback] beep_start / beep_stop, default = master)
-- **Model picker in tray (GPU-aware advice)** — "Model" submenu: recommend_model() maps VRAM (nvidia-smi) → tiny/base/small/medium/large-v3, marks ★; models over available VRAM disabled. Choosing saves size to voicebutton.ini and restarts the app. Whisper engine only; with GigaAM the submenu is hidden and "Engine" is shown instead (switch GigaAM ↔ Whisper, saved to ini, restart)
+- **CPU-only: Whisper/CUDA removed (owner's decision 20.12.2026)** — the owner dropped multilingual support and the GPU build: `WhisperEngine`, `detect_device()`, `resolve_engine()`, `get_vram_mb()`, `recommend_model()`, the model chooser, `load_model_with_ui()`, the Engine/Model tray submenus, the CUDA blocks of the spec, the `medium` release and the nvidia wheels in requirements are gone. Bundle 276 → 128 MB (zip 108 → 53 MB), module import −0.18 s (no faster-whisper.vad), faster-whisper/ctranslate2/av/tokenizers/hf_xet excluded in the spec. `LANGUAGE` now only sets the paste locale (CF_LOCALE / CF_HTML)
 - **Per-machine config: voicebutton.ini** — optional INI next to script/exe overrides code defaults (gitignored; see voicebutton.ini.example)
-- **Second engine, now the main one: GigaAM-v4 (onnx-asr, onnxruntime)** — on CPU, Whisper small made ~4x the word errors of medium (16% vs 9.5% WER on Russian benchmarks), while medium on a laptop CPU takes 10–20 s per phrase. GigaAM-v4 e2e RNN-T (Сбер, MIT, ru+en, 238M params, ~255 MB int8, punctuation built in) matched Whisper medium on the bench files at 0.12–0.5 s vs 4.2–6.8 s on the same CPU, and was faster than medium even on a GTX 1660 SUPER (0.48 s vs 1.68 s for 14.5 s of speech, same texts). int8 gives the same text as fp32. Owner's decision 15.12.2026: GigaAM-v4 is the working engine everywhere, home and work; `voicebutton-cpu.exe` is THE build. It needs three things Whisper did not: (1) Silero VAD gating in `speech_spans()` — the model invents words on pure silence (7 s of room noise → "Спасибо."); (2) `apply_term_fixes()` — no prompt to hint domain terms, rare abbreviations come out mangled ("СКВ"→САКВ, "ТФЛС"→ТФВС): canonical-case restore + known-mishear map, NO fuzzy matching (word forms are not misspellings); (3) `punctuate_pauses()` — it writes one flowing line across pauses; token timestamps + a ≥1 s gap become ". "
-- **Auto CPU fallback** — ENGINE "auto": no NVIDIA → GigaAM (tray tooltip "GigaAM-v4 (CPU)"), CUDA → Whisper. With engine=whisper on a CPU the tooltip still says "CPU mode (no GPU)"
-- **Domain vocabulary** — VOCABULARY terms appended to Whisper's initial_prompt; the same list restores canonical spelling after GigaAM transcription; TERM_FIXES holds known mishearings (baked: скв, сакаве, тфлс, тфс, метроникс, посаг, эксел, пиф), extended via ini `[prompt] fix = wrong=Right, ...`
-- **Model warmup at startup** — dummy transcribe on 1s of zeros right after load. For Whisper the generator MUST be iterated (`for _ in segments`) — faster-whisper is lazy, `model.transcribe()` alone warms nothing
-- **First-run download with a progress window** — GigaAM files come straight over HTTPS with resume and a stall timeout (`download_gigaam_with_ui()`), into `<HF cache>/gigaam-v4-e2e-rnnt`; the Whisper path keeps the indeterminate loading window
+- **The engine: GigaAM-v4 (onnx-asr, onnxruntime)** — Whisper small made ~4x the word errors of medium (16% vs 9.5% WER on Russian benchmarks), while medium on a laptop CPU takes 10–20 s per phrase. GigaAM-v4 e2e RNN-T (Сбер, MIT, ru+en, 238M params, ~255 MB int8, punctuation built in) matched Whisper medium on the bench files at 0.12–0.5 s vs 4.2–6.8 s on the same CPU, and was faster than medium even on a GTX 1660 SUPER (0.48 s vs 1.68 s for 14.5 s of speech, same texts). int8 gives the same text as fp32. Owner's decision 15.12.2026: GigaAM-v4 is the working engine everywhere, home and work; 20.12.2026: the only one (Whisper/CUDA removed). It needs three things Whisper did not: (1) Silero VAD gating in `speech_spans()` — the model invents words on pure silence (7 s of room noise → "Спасибо."); the VAD runs in our own onnxruntime session on `assets/silero_vad_v6.onnx` (no faster-whisper dependency); (2) `apply_term_fixes()` — no prompt to hint domain terms, rare abbreviations come out mangled ("СКВ"→САКВ, "ТФЛС"→ТФВС): canonical-case restore + known-mishear map, NO fuzzy matching (word forms are not misspellings); (3) `punctuate_pauses()` — it writes one flowing line across pauses; token timestamps + a ≥1 s gap become ". "
+- **Domain vocabulary** — VOCABULARY restores canonical spelling after transcription; TERM_FIXES holds known mishearings (baked: скв, сакаве, тфлс, тфс, метроникс, посаг, эксел, пиф), extended via ini `[prompt] fix = wrong=Right, ...`
+- **Model warmup at startup** — dummy transcribe on 1s of zeros right after load (onnx sessions and lazy buffers are initialized before the first real dictation)
+- **First-run download with a progress window** — GigaAM files come straight over HTTPS with resume and a stall timeout (`download_gigaam_with_ui()`), into `~/.cache/voicebutton/gigaam-v4-e2e-rnnt` (or `MODEL_CACHE_DIR`); a cached model is loaded behind the indeterminate loading window
 - **System tray** — no console window; green/red mic icon shows status. Exit via tray menu. Logs go to `%TEMP%\voicebutton.log`. A tray-less crash shows a MessageBox with the error and the log path (pythonw has no console)
-- **Russian forced by default** — LANGUAGE="ru"; "auto" caused English background audio to leak into dictation
-- **Russian punctuation** — Whisper: initial_prompt with sample punctuated text; GigaAM: built-in head + `punctuate_pauses()`
+- **LANGUAGE is the paste language now** — GigaAM is ru+en and takes no language hint; `LANGUAGE` (ini `[model] language`) feeds `PASTE_LOCALE` / the CF_HTML `lang` tag only
+- **Russian punctuation** — GigaAM's built-in head + `punctuate_pauses()`
 - **Cursor-position paste via Ctrl+V, off the hook thread** — the hook callback used to transcribe and then send Ctrl+V from its own thread; the keyboard library dispatches the hook there, so the synthetic paste was dropped intermittently and a blocked hook froze the whole keyboard. Now `stop_and_transcribe()` only stops the stream and starts `_transcribe_worker()`; `paste_text()` logs the foreground window, sends Ctrl+V with small delays from a worker thread and restores the clipboard after 0.7 s
 - **Mic: ranked endpoints, released between dictations** — every endpoint of the preferred mic is tried, ranked WDM-KS > WASAPI > DirectSound > MME (on some machines only WDM-KS capture opens; MME gives error 11). With no ini preference the default input of EACH host API is tried — their device names differ for the same physical mic, so name matching missed the working endpoint. Virtual cables and remap endpoints are skipped. The stream is opened on press and closed after stop: WDM-KS capture is exclusive, and holding it while idle blocked other apps from the headset. A missing preferred mic falls back; no mic at all keeps the app alive with the tooltip "No microphone found". The tray Microphone menu shows one entry per physical mic (endpoints grouped by model string)
 - **Native-rate capture** — built-in HD Audio mics may refuse 16 kHz in every host API; the stream then opens at the device's native rate and `resample_to()` band-limits to 16 kHz (FFT; plain interpolation for huge buffers). `open_input_stream()` is a simpler opener used only by the diagnostic scripts
 - **Frozen restart hygiene** — a restarted one-file exe must not inherit the parent's `_MEI*` environment (it would reuse the parent's extraction dir and PIL/_imaging crashes) and must start with the real cwd; `_restart_app()` strips those variables and relaunches the script or the exe itself
-- **`--selftest` flag** — `voicebutton.exe --selftest [wav...] [--engine gigaam|whisper] [--device cpu|cuda]`: loads the engine like startup without tray/hotkeys/single-instance lock, transcribes, writes `%TEMP%\voicebutton-selftest.json`, exit code 0/1. This is how a frozen build is verified
+- **`--selftest` flag** — `voicebutton.exe --selftest [wav...]`: loads the engine like startup without tray/hotkeys/single-instance lock, transcribes, writes `%TEMP%\voicebutton-selftest.json`, exit code 0/1. This is how a frozen build is verified
 - **No administrator rights (owner's decision 16.12.2026)** — everyday use runs as a standard user: the hook and the paste work in ordinary windows; Windows blocks a plain program only from windows that run elevated, and that case is out of scope. Until backlog item B7 lands the shortcut still carries the run-as-admin flag and the docs still say «Run as Administrator» — never reintroduce the requirement
 - **Heavy features live on the branch `features/longform`** — file transcription (F1), online-meeting capture (F2), in-person meeting recording (F3). `main` is the working product: never merge the branch without the owner's word, build releases from `main` only
-- **VAD model** — `silero_vad_v6.onnx` must be included in PyInstaller datas (spec file); used by Whisper's vad_filter AND by GigaAM's speech_spans()
+- **VAD model** — `assets/silero_vad_v6.onnx` (1.2 MB, Silero v6, MIT) is committed to the repo and bundled via spec `datas` into `_internal/assets/`; `speech_spans()` runs it in its own onnxruntime session
 
 ## Build
 ```
 pyinstaller voicebutton.spec
 ```
-Output: `dist/voicebutton\voicebutton.exe` + `dist/voicebutton\_internal\` (onedir — run the exe from the folder)
+Output: `dist\voicebutton\voicebutton.exe` + `dist\voicebutton\_internal\` (onedir — run the exe from the folder)
 
-- Build both releases: `python build_releases.py` → `dist/voicebutton-cpu\` + `dist/voicebutton-cpu.zip` (THE build: `ENGINE = "gigaam"` default, `VOICEBUTTON_VARIANT=cpu` → no CUDA DLLs inside) and `dist/voicebutton-medium\` + `dist/voicebutton-medium.zip` (`ENGINE = "auto"`, Whisper medium on CUDA, CUDA runtime bundled). `python build_releases.py cpu` builds a subset. The script patches `MODEL_SIZE`/`ENGINE` in voicebutton.py, runs PyInstaller, restores them — do NOT edit or commit voicebutton.py while a build runs
-- Workpath is per variant (`build/pyi-cpu`, `build/pyi-gpu`): PyInstaller's incremental cache does not see the env var, so the two analyses must never share a folder
-- A running exe locks only its own file: the CPU build goes through while the tray app runs; for the medium build close the tray app or use `--distpath dist_staging`
-- Requires `.venv` with `nvidia-cublas-cu12==12.4.5.8` + `nvidia-cuda-runtime-cu12==12.4.127` for the medium build (spec raises a clear error otherwise)
-- Verify what got packed: `.venv\Scripts\python.exe scripts/verify_bundle.py dist\voicebutton-cpu dist\voicebutton-medium` (green build log proves nothing; the script walks `_internal\`, a onefile exe is still accepted). The variant is read from the folder name — `*-cpu` must NOT contain CUDA DLLs
-- Then run the frozen build itself: `dist\voicebutton-cpu\voicebutton.exe --selftest` (exit code + `%TEMP%\voicebutton-selftest.json`). Whisper medium on CUDA next to the running tray app fits in 6 GB VRAM (2.7 GB live + 2.7 GB test)
-- Unit tests (no device needed): `.venv\Scripts\python.exe tests\test_units.py`; benchmarks: `scripts\bench_quality.py record|run`, `scripts\bench_compare.py`; mic check: `scripts\mic_probe.py`
-- Commits and pushes go through `git.exe` (the repo is Windows-native, autocrlf=true): WSL git shows every file as modified (phantom EOL diffs). Releases go through `scripts/release_publish.py` (WSL python3, REST API; `gh` is not logged in): tag on the commit the EXEs were built from → draft → upload with the token from `git.exe credential fill` at runtime (never stored; a 790 MB asset takes ~3 min, 408 → retry) → asset sizes verified against the local files → publish
+- Build the release: `python build_releases.py` → `dist\voicebutton\` + `dist\voicebutton.zip` (the zip is the GitHub Release asset). One build, CPU-only — nothing is patched in voicebutton.py; `--distpath dist_staging` builds elsewhere while the tray app runs
+- Verify what got packed: `.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton` (green build log proves nothing; the script walks `_internal\` and also asserts the Whisper/CUDA stack — ctranslate2, avcodec, faster_whisper, tokenizers, hf_xet, cublas — is absent)
+- Then run the frozen build itself: `dist\voicebutton\voicebutton.exe --selftest` (exit code + `%TEMP%\voicebutton-selftest.json`)
+- Unit tests (no device needed): `.venv\Scripts\python.exe tests\test_units.py`; benchmarks: `scripts\bench_quality.py record|run`; mic check: `scripts\mic_probe.py` (the old Whisper comparison scripts need faster-whisper, which is no longer a dependency)
+- Commits and pushes go through `git.exe` (the repo is Windows-native, autocrlf=true): WSL git shows every file as modified (phantom EOL diffs). Releases go through `scripts/release_publish.py` (WSL python3, REST API; `gh` is not logged in): tag on the commit the bundle was built from → draft → upload with the token from `git.exe credential fill` at runtime (never stored) → asset sizes verified against the local files → publish
 
 ## Gotchas
 - No administrator rights needed for everyday use (owner's decision 16.12.2026): the hook and the paste work in ordinary windows; only elevated target windows are out of scope. B7 (flip the shortcut flag, the docs and the log line) is still pending in the backlog
 - If "Audio is SILENT" — wrong mic endpoint: pick the mic in the tray, or name it in the ini
-- `vad_filter=True` requires silero_vad onnx in assets — bundled via spec `datas`
-- PyInstaller one-file mode: all DLLs packed into single exe, first run slower (extraction)
+- `speech_spans()` needs `assets/silero_vad_v6.onnx` — bundled via spec `datas` into `_internal/assets/`; without it the first dictation raises FileNotFoundError
 - pystray `Menu(*items)` does NOT accept a title string — a bare "str" among items crashes `_create_menu` AFTER the "Ready" log line. Submenus: `MenuItem("Title", Menu(*items))`. Always verify a new build by checking the process stays alive 30+s, not just by the log
 - "Ready" in the log is printed BEFORE the tray menu is built — it is NOT proof the app started
-- CUDA Toolkit is NOT required for the ready EXE — the NVIDIA driver alone is enough. cuBLAS/cuDART are bundled from the pip packages `nvidia-cublas-cu12==12.4.5.8` + `nvidia-cuda-runtime-cu12==12.4.127`. cuDNN is NOT needed. The medium exe is ~790 MB — that is the price of cuBLAS, don't "fix" it by dropping DLLs
-- ctranslate2 loads cuBLAS LAZILY (LoadLibrary at the FIRST transcribe): PyInstaller's dependency scanner never sees it; a build without an explicit `binaries` entry starts with a green tray and crashes on the first F9. Any runtime-LoadLibrary'd DLL needs a manual spec entry
-- Same trap one layer down, for the CPU engine: onnxruntime loads `onnxruntime_providers_shared.dll` at session creation, onnx-asr keeps its feature extractors in `.onnx` data files and reads its own version through `importlib.metadata` at import. The first CPU build passed the DLL check and died with `PackageNotFoundError: onnx-asr`. The spec collects all three (`collect_dynamic_libs`, `collect_data_files`, `copy_metadata`) and verify_bundle.py lists them
+- onnxruntime loads `onnxruntime_providers_shared.dll` at session creation, onnx-asr keeps its feature extractors in `.onnx` data files and reads its own version through `importlib.metadata` at import. A build without them passes the DLL check and dies with `PackageNotFoundError: onnx-asr`. The spec collects all three (`collect_dynamic_libs`, `collect_data_files`, `copy_metadata`) and verify_bundle.py lists them — plus the `excludes` that keep faster_whisper/ctranslate2/av/tokenizers/hf_xet out
 - An uncaught exception inside a keyboard-hook callback KILLS the hook thread silently: the tray icon stays alive but ALL hotkeys go dead until restart. Keep every callback fully wrapped in try/except (log.exception + tray status)
 - Do not send synthetic keys or run the model on the hook thread (see "paste off the hook thread" above)
 - GigaAM must never see pure silence or be cut at short pauses: on silence it invents a word, and with VAD splitting at 1 s a breath at a chunk edge came out as "Okay.". `speech_spans()` splits only at pauses ≥ 3 s (2.5 s inside one utterance is handled cleanly)
@@ -91,38 +84,34 @@ Output: `dist/voicebutton\voicebutton.exe` + `dist/voicebutton\_internal\` (oned
 ## Config (code defaults, overridden by voicebutton.ini)
 | Setting | Default | Notes |
 |---------|---------|-------|
-| ENGINE | auto | auto = GigaAM on CPU, Whisper on CUDA; "gigaam"/"whisper" force one. The cpu build patches the default to "gigaam" |
-| GIGAAM_MODEL | "gigaam-v4-e2e-rnnt" | onnx-asr model for the GigaAM engine: ru+en, punctuation built in, ~255 MB int8 |
-| MODEL_SIZE | medium | tiny/base/small/medium/large-v2/large-v3 (Whisper engine) |
-| DEVICE | auto | auto=detect GPU, "cuda"/"cpu" to force; the cpu build never picks CUDA |
-| COMPUTE_TYPE | auto | auto → int8_float16 on GPU, int8 on CPU |
+| GIGAAM_MODEL | "gigaam-v4-e2e-rnnt" | onnx-asr model: ru+en, punctuation built in, ~255 MB int8 |
+| GIGAAM_QUANT | int8 | quantization of the GigaAM model |
 | SAMPLE_RATE | 16000 | other device rates are resampled to it |
-| MIC_DEVICE | None | None = system default input; or substring e.g. "Jabra"; matched across host-API endpoints, missing device falls back to default |
-| LANGUAGE | "ru" | "auto" = detect (Whisper; GigaAM is ru + en) |
-| BEAM_SIZE | 5 | beam search width (1 = fastest) |
+| MIC_DEVICE | None | None = system default input; or substring e.g. "Jabra"; matched across host-API endpoints (also by model string), missing device falls back to default |
+| LANGUAGE | "ru" | language of the pasted text: CF_LOCALE / CF_HTML `lang`; "auto" = no locale tag |
 | HOTKEY | f9 | push-to-talk key (hold) |
 | CONTINUOUS_HOTKEY | f10 | continuous mode toggle |
 | HISTORY_KEY | f8 | paste from history (repeated presses go further back) |
 | HISTORY_SIZE | 10 | dictations kept in memory |
+| FILE_HOTKEY | f11 | record a long dictation into transcribations\transc_*.tsc |
+| KEEP_OPEN_S | 0.0 | seconds to keep the mic stream open after a dictation (0 = close at once) |
+| PASTE_LOCALE | "auto" | CF_LOCALE of the pasted text: auto = from LANGUAGE, off, or a language / LCID |
+| PASTE_FORMAT | "auto" | auto = CF_HTML + text (Word/Outlook proofing language), text = plain |
 | SOUND_FEEDBACK | True | master switch for beeps; BEEP_START / BEEP_STOP switch them separately |
 | OVERLAY_ENABLED | True | mic level bar bottom-right while recording |
-| INITIAL_PROMPT | "Привет, как..." | Russian text hint for punctuation (Whisper) |
-| VOCABULARY | ["Метраникс", ...] | domain terms: appended to initial_prompt (Whisper), canonical spelling restored after transcription (GigaAM) |
-| TERM_FIXES | {"скв": "САКВ", ...} | known mishearings repaired after transcription (GigaAM); ini [prompt] fix adds pairs |
+| VOCABULARY | ["Метраникс", ...] | domain terms: canonical spelling restored after transcription |
+| TERM_FIXES | {"скв": "САКВ", ...} | known mishearings repaired after transcription; ini [prompt] fix adds pairs |
 | LOG_FILE | %TEMP%\voicebutton.log | log file path |
 | LOG_MAX_BYTES | 1048576 | 1 MB — log rotation threshold |
 | LOG_BACKUP_COUNT | 3 | number of rotated backup files |
-| VRAM_MIN_GB | {medium:5, large-v3:10, ...} | minimum VRAM per Whisper model (pre-load check via nvidia-smi) |
-| MODEL_DOWNLOAD_GB | {medium:1.5, large-v3:3.0, "gigaam-v4-e2e-rnnt":0.26, ...} | approximate download size for first-run UI |
-| MODEL_CACHE_DIR | None | None = HuggingFace default (~/.cache/huggingface/hub), shared by both engines |
+| MODEL_CACHE_DIR | None | None = ~/.cache/voicebutton (ini [model] cache_dir) |
 
 ## Releases
 
-Two pre-built EXE variants are distributed via GitHub Releases:
+One pre-built bundle is distributed via GitHub Releases:
 
 | Build | Engine | Needs | Target machine |
 |-------|--------|-------|----------------|
-| voicebutton-cpu.exe | GigaAM-v4 | no GPU | every Windows x64 PC — THE build, recommended for all (100 MB) |
-| voicebutton-medium.exe | Whisper medium | 6 GB+ VRAM | NVIDIA owners who prefer Whisper (~790 MB, CUDA runtime inside) |
+| voicebutton.zip (onedir: voicebutton.exe + _internal\) | GigaAM-v4 | no GPU | every Windows x64 PC — the only build (~53 MB zip, ~128 MB unpacked) |
 
-Build both via `python build_releases.py` (patches MODEL_SIZE + ENGINE, runs PyInstaller per variant, renames output, restores the source). History: v1.5.0 (15.12.2026) shipped three files including `voicebutton-large.exe`; the owner dropped large the same day — GigaAM-v4 is the main engine everywhere. v1.6.0 (16.12.2026, tag on eb81375) is the merged tree: cpu + medium built from one source with `build_releases.py --distpath dist_staging`, checked by unit tests, `verify_bundle.py` and `--selftest` on both exes (the CUDA path with Whisper tiny via a temporary ini next to the exe); the large asset was removed from v1.5.0 and branch `local` deleted. Before v1.5.0 the released GPU exes were ~100 MB — built before the cuBLAS fix and crashing on the first F9 on machines without the CUDA Toolkit.
+Build via `python build_releases.py` (PyInstaller + zip, nothing patched). History: v1.5.0 (15.12.2026) shipped three exes including `voicebutton-large.exe`; v1.6.0 (16.12.2026, tag on eb81375) merged cpu + medium; v1.7.x added file transcription (F11), CF_LOCALE/CF_HTML paste, onedir bundles, keep_open; 20.12.2026 the owner dropped multilingual support and the GPU build — Whisper/CUDA removed, CPU-only GigaAM-v4, asset `voicebutton.zip`.

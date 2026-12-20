@@ -158,25 +158,15 @@ def record():
 
 # ── candidates (the app's real engines) ──────────────────
 
-def _whisper(size):
-    def make():
-        from faster_whisper import WhisperModel
-        kwargs = dict(device="cpu", compute_type="int8")
-        if vb.MODEL_CACHE_DIR:
-            kwargs["download_root"] = vb.MODEL_CACHE_DIR
-        return vb.WhisperEngine(WhisperModel(size, **kwargs))
-    return make
-
-
 def _gigaam(name):
     def make():
         return vb.GigaAMEngine(vb._load_gigaam(name))
     return make
 
 
+# Whisper candidates were dropped with the Whisper engine (20.12.2026): the app
+# is CPU-only GigaAM-v4 now.
 CANDS = [
-    ("whisper-small", _whisper("small")),   # what CPU machines ran before the GigaAM engine
-    ("whisper-medium", _whisper("medium")),
     ("gigaam-v4", _gigaam("gigaam-v4-e2e-rnnt")),
     ("gigaam-v3", _gigaam("gigaam-v3-e2e-rnnt")),
 ]

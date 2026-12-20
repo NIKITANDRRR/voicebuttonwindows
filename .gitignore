@@ -9,3 +9,6 @@ __pycache__/
 voicebutton.ini
 bench_real_*.wav
 scripts/bench_wavs/
+
+transcribations/
+*.wav

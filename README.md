@@ -8,13 +8,12 @@
 
 Hold F9 → speak → release → text appears at your cursor.
 
-GigaAM-v4 on any processor, or Whisper on an NVIDIA GPU. Runs as a system tray app.
+GigaAM-v4 on any processor — Russian and English, no GPU needed. Runs as a system tray app.
 
 [![Python](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows10%2F11-success.svg)](#)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Engine](https://img.shields.io/badge/engine-GigaAM--v4%20%C2%B7%20faster--whisper-orange.svg)](#engines-and-models)
-[![GPU](https://img.shields.io/badge/GPU-optional-yellow.svg)](#download)
+[![Engine](https://img.shields.io/badge/engine-GigaAM--v4-orange.svg)](#engine-and-model)
 
 </div>
 
@@ -38,36 +37,29 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 
 ## Features
 
-- **Fast on any machine** — the main build runs the [GigaAM-v4](https://github.com/salute-developers/GigaAM) model on the processor: Russian and English with built-in punctuation, Whisper-medium accuracy at a fraction of the wait (see [our tests](#our-tests))
-- **Whisper for NVIDIA GPUs** — the second build runs [faster-whisper](https://github.com/SYSTRAN/faster-whisper) medium on CUDA: any language
+- **Fast on any machine** — runs the [GigaAM-v4](https://github.com/salute-developers/GigaAM) model on the processor: Russian and English with built-in punctuation, Whisper-medium accuracy at a fraction of the wait (see [our tests](#our-tests))
+- **CPU only** — no NVIDIA driver, no CUDA, no GPU build to choose: one bundle for every Windows x64 PC
 - **Works with every microphone** — the system default input out of the box; endpoints are ranked per host API (WDM-KS → WASAPI → DirectSound → MME), the native rate is used when a device refuses 16 kHz, the mic is released between dictations, so an idle VoiceButton never blocks other apps, hot-plug handled
 - **Paste that lands** — transcription and Ctrl+V run off the keyboard-hook thread, so the text reaches the target window even while the model is busy
-- **Russian punctuation** — both engines add commas, periods, and question marks; domain terms (Метраникс, ТФВС, САКВ…) are kept in canonical spelling
-- **System tray app** — no console window; green/red mic icon shows status; engine and model switchable from the tray
-- **Configurable** — engine, model, language, hotkeys, mic, beeps (tray menus, no file editing)
+- **Russian punctuation** — the engine adds commas, periods, and question marks; domain terms (Метраникс, ТФВС, САКВ…) are kept in canonical spelling
+- **System tray app** — no console window; green/red mic icon shows status; microphone, beeps and history live in the tray
+- **Configurable** — hotkeys, mic, beeps, paste locale, domain terms (tray menus or `voicebutton.ini`)
 
 ## Download
 
-Two builds, one per engine. Both are onedir bundles (`voicebutton.exe` + `_internal\`, no installer): unpack the zip, run `voicebutton.exe`.
+One build. A onedir bundle (`voicebutton.exe` + `_internal\`, no installer): unpack the zip, run `voicebutton.exe`.
 
-### VoiceButton — `voicebutton-cpu.zip` — recommended
+### VoiceButton — `voicebutton.zip`
 
-The main build, for **every** Windows PC or laptop, with or without a graphics card.
+For **every** Windows PC or laptop, with or without a graphics card.
 
 - Engine: **GigaAM-v4** (Russian + English, punctuation built in) through [onnxruntime](https://github.com/istupakov/onnx-asr); 255 MB model downloaded on first run
-- Accuracy on Russian: on par with the Whisper-medium build — and faster than it even when Whisper runs on a GPU
-- Size: 100 MB download
+- Accuracy on Russian: on par with Whisper-medium — and faster than it even on a GPU
+- Size: ~55 MB download
 - Works on any x64 processor; no NVIDIA driver, no CUDA, nothing to configure
 
-### `voicebutton-medium.zip` — for NVIDIA owners who prefer Whisper
-
-- Engine: **Whisper medium** on CUDA, any language, 1.5 GB model on first run
-- Needs an NVIDIA GPU with 6 GB+ VRAM and a recent driver
-- Size: 790 MB download (it carries the CUDA runtime)
-- GigaAM is on board too: switch with tray → **Engine**
-
 1. Go to [Releases](../../releases)
-2. Download the build, unpack the zip. Not sure? Take `voicebutton-cpu.zip`.
+2. Download `voicebutton.zip`, unpack it, run `voicebutton.exe`.
 3. **Right-click → Run as Administrator** (required for the keyboard hook)
 4. Hold F9 and speak
 
@@ -87,7 +79,7 @@ Run as **Administrator** (required for keyboard hook).
 ## Requirements
 
 - Windows 10/11 x64
-- `voicebutton-cpu.exe`: any x64 processor. `voicebutton-medium.exe`: NVIDIA GPU with a recent driver
+- Any x64 processor; no GPU, no CUDA, no NVIDIA driver needed
 - Python 3.12 (if running from source)
 - Microphone — any; the system default input is used unless you pick another one in the tray
 
@@ -99,13 +91,9 @@ and uncomment what you need — the ini wins over code defaults.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `ENGINE` | `"auto"` | `auto` = GigaAM without NVIDIA, Whisper on CUDA; `gigaam` / `whisper` force one. The `cpu` build defaults to `gigaam` |
-| `GIGAAM_MODEL` | `"gigaam-v4-e2e-rnnt"` | onnx-asr model for the GigaAM engine: Russian + English, punctuation built in, ~255 MB |
-| `MODEL_SIZE` | `"medium"` | Whisper model: tiny/base/small/medium/large-v2/large-v3 |
-| `DEVICE` | `"auto"` | `auto` (detect GPU), `"cuda"` or `"cpu"`; the `cpu` build never picks CUDA |
-| `COMPUTE_TYPE` | `"auto"` | `auto` = int8_float16 on GPU (3.4x faster) / int8 on CPU |
+| `GIGAAM_MODEL` | `"gigaam-v4-e2e-rnnt"` | onnx-asr model (Russian + English, punctuation built in, ~255 MB); there is no other engine |
 | `MIC_DEVICE` | `None` | System default input; or a name substring, e.g. `Jabra` — pickable in the tray "Microphone" menu. A missing preferred mic falls back to the default and is picked up again when it returns |
-| `LANGUAGE` | `"ru"` | `"ru"` = force Russian, `"auto"` = detect (Whisper; GigaAM is ru + en) |
+| `LANGUAGE` | `"ru"` | Language of the pasted text (CF_LOCALE / CF_HTML `lang`): `ru`, `en`, …; `auto` = no locale tag |
 | `HOTKEY` | `"f9"` | Push-to-talk key (hold) |
 | `CONTINUOUS_HOTKEY` | `"f10"` | Continuous mode toggle |
 | `HISTORY_KEY` | `"f8"` | Paste from history (repeated presses go further back) |
@@ -115,26 +103,16 @@ and uncomment what you need — the ini wins over code defaults.
 | `PASTE_FORMAT` | `"auto"` | `auto` = CF_HTML + text (Word/Outlook proofing language, zero letter-spacing), `text` = plain text |
 | `SOUND_FEEDBACK` | `true` | Master switch for beeps; `beep_start` / `beep_stop` switch them separately |
 | `OVERLAY_ENABLED` | `true` | Mic level bar bottom-right while recording |
-| `VOCABULARY` | `["Метраникс", ...]` | Domain terms: appended to the initial prompt (Whisper), canonical spelling restored after transcription (GigaAM) |
+| `VOCABULARY` | `["Метраникс", ...]` | Domain terms: canonical spelling restored after transcription |
 | `TERM_FIXES` | `{"скв": "САКВ", ...}` | Known mishearings repaired after transcription (GigaAM); extend via ini `[prompt] fix = wrong=Right, ...` |
 
-## Engines and models
+## Engine and model
 
-**First run**: the GigaAM engine has a single model — the app downloads it (~255 MB)
-with a progress window and starts. The Whisper engine shows a model picker before
-downloading anything — hardware check, ★ on the recommended size, models over your
-VRAM disabled; the choice is saved to `voicebutton.ini`.
-
-Any time later: right-click the tray icon → **Engine** to switch between GigaAM and
-Whisper, → **Model** for the Whisper size. A choice is saved to `voicebutton.ini`
-and restarts the app.
-
-| Machine | Recommended |
-|---------|-------------|
-| any PC or laptop, with or without NVIDIA | GigaAM-v4 (`voicebutton-cpu.exe`) |
-| NVIDIA, prefer Whisper, 10 GB+ VRAM | large-v3 |
-| NVIDIA, prefer Whisper, 5–10 GB VRAM | medium |
-| NVIDIA, prefer Whisper, 2.5–5 GB VRAM | small |
+One engine, one model: **GigaAM-v4** via onnx-asr / onnxruntime on the CPU —
+Russian + English, punctuation built in, ~255 MB int8 model. On first run the
+app downloads it with a progress window and starts. There is no engine or model
+picker any more: the Whisper/CUDA build was removed (20.12.2026) — the tray has
+Microphone, Beeps and History instead.
 
 ## Our tests
 
@@ -143,7 +121,9 @@ app's real code paths (same VAD, prompt and term repair), not with lab wrappers.
 
 ### Same audio, four engines — 15.12.2026, home PC (Ryzen 5 8400F, GTX 1660 SUPER, Jabra mic)
 
-Two live phrases, 35 words, with the domain terms САКВ, ТЭО, ТФВС:
+Two live phrases, 35 words, with the domain terms САКВ, ТЭО, ТФВС. The Whisper
+rows are history: the GPU/Whisper engine was removed on 20.12.2026, GigaAM-v4 on
+CPU stayed.
 
 | Engine | Word errors | Domain terms | Short phrase (4 s of speech) | Long phrase (14.5 s of speech) |
 |--------|-------------|--------------|------------------------------|--------------------------------|
@@ -187,7 +167,6 @@ Recordings and results stay in `scripts\bench_wavs\<computer>\` (not committed).
   startup (no tray, no hotkeys, so it works while the app is running), transcribes a
   second of silence or the WAV files you pass, and writes
   `%TEMP%\voicebutton-selftest.json`; the exit code is 0 on success.
-  `--engine gigaam|whisper --device cpu|cuda` checks a specific path.
 - **Microphones** — `scripts\mic_probe.py` opens every input device and prints which
   ones deliver sound (from source, with the project venv).
 - **Log** — `%TEMP%\voicebutton.log` holds every recognised phrase with its timing.
@@ -204,22 +183,17 @@ Output: `dist/voicebutton\voicebutton.exe` (+ `dist/voicebutton\_internal\`) —
 ### Building the releases
 
 ```bash
-.venv\Scripts\python.exe build_releases.py          # both builds
-.venv\Scripts\python.exe build_releases.py cpu      # one of them
+.venv\Scripts\python.exe build_releases.py          # dist\voicebutton\ + voicebutton.zip
 ```
 
-One source, two onedir bundles (`dist/voicebutton-cpu\`, `dist/voicebutton-medium\`)
-plus a zip of each for the release. The script patches two defaults in `voicebutton.py` before
-each PyInstaller run and restores them afterwards: `MODEL_SIZE` and `ENGINE` —
-`gigaam` for `voicebutton-cpu`, `auto` for `voicebutton-medium`. The CPU
-build also sets `VOICEBUTTON_VARIANT=cpu` for the spec, which leaves the CUDA runtime
-out of the bundle (100 MB instead of ~790 MB).
+One build, CPU-only: `dist\voicebutton\` (onedir bundle) plus `voicebutton.zip` —
+the zip is the GitHub Release asset.
 
 A green build log proves nothing about runtime DLLs, so check the artifact and run it:
 
 ```bash
-.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton-cpu dist\voicebutton-medium
-dist\voicebutton-cpu\voicebutton.exe --selftest   # exit code 0 + %TEMP%\voicebutton-selftest.json
+.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton
+dist\voicebutton\voicebutton.exe --selftest   # exit code 0 + %TEMP%\voicebutton-selftest.json
 .venv\Scripts\python.exe tests\test_units.py      # 17 unit tests, no device needed
 ```
 
@@ -228,8 +202,7 @@ dist\voicebutton-cpu\voicebutton.exe --selftest   # exit code 0 + %TEMP%\voicebu
 ```
 F9 held → the best available mic endpoint is opened (any host API; native rate if 16 kHz is refused)
 F9 released → mic released; a worker thread transcribes
-            (GigaAM: VAD gate → domain-term repair → punctuation at pauses
-            | Whisper: VAD + Russian punctuation hint)
+            (Silero VAD gate → GigaAM → punctuation at pauses → domain-term repair)
             → text copied to clipboard (CF_LOCALE + CF_HTML: Word/Outlook keep the language)
             → Ctrl+V pasted at cursor from a worker thread
             → original clipboard restored
@@ -237,23 +210,23 @@ F9 released → mic released; a worker thread transcribes
 
 ## Where are models stored?
 
-On first launch, VoiceButton downloads its recognition model: GigaAM-v4 (~255 MB)
-for the `cpu` build, Whisper medium (~1.5 GB) for the `medium` build. Models are
-cached for subsequent runs.
+On first launch, VoiceButton downloads its recognition model: GigaAM-v4 (~255 MB).
+Models are cached for subsequent runs.
 
 **Default cache location (Windows):**
 ```
-C:\Users\<your-user>\.cache\huggingface\hub\
+C:\Users\<your-user>\.cache\voicebutton\
 ```
 
-You can change this by setting `MODEL_CACHE_DIR` at the top of `voicebutton.py`.
+You can change this by setting `MODEL_CACHE_DIR` at the top of `voicebutton.py`
+(or `cache_dir` in `voicebutton.ini`).
 
-To free disk space, simply delete the `faster-whisper-*` folder (or
-`models--istupakov--gigaam-v4-onnx` for GigaAM) — the model will re-download on next run.
+To free disk space, simply delete the `gigaam-v4-e2e-rnnt` folder — the model will
+re-download on next run.
 
 ## Setup guide
 
-For the full walkthrough — choosing a build, first launch, troubleshooting — see:
+For the full walkthrough — first launch, troubleshooting — see:
 
 - 🇷🇺 [Пошаговая настройка](SETUP_GUIDE.md) (Russian)
 - 🇬🇧 [Setup guide](SETUP_GUIDE_EN.md) (English)
