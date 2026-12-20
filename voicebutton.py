@@ -1464,25 +1464,33 @@ def main():
             block = indata[:, 0]
             overlay["level"] = float(np.sqrt(np.mean(block ** 2)))
 
-    def _hf_render_device():
-        """Output device of the Bluetooth hands-free headset that is recording.
+    # ── Beep output (Bluetooth hands-free call mode) ─────────
+    # While a hands-free capture stream is open the headset sits in call mode
+    # and mutes its A2DP (music) endpoint: winsound.Beep on the default output
+    # becomes inaudible (the loopback still shows the samples). The hands-free
+    # render pin of the same headset (a WDM-KS device with the same raw name)
+    # does play in call mode — but only when it is opened BEFORE the capture
+    # stream: after a cold capture start that pin refuses to open with
+    # paInvalidDevice for the rest of the session (measured: retries over 4.3 s
+    # all failed, while opening it first made every later open succeed). So
+    # the beep output is opened silently right before the hands-free mic and
+    # kept open while the mic is; beeps are queued into it as a sine wave.
+    beep_out = {"stream": None, "dev": None, "rate": 0, "wave": None, "pos": 0}
 
-        While a hands-free capture stream is open the headset sits in call mode
-        and mutes its A2DP (music) endpoint — a winsound.Beep played to the
-        default output is then inaudible (the loopback still shows the
-        samples, which is why the beep seemed to "disappear" once the Baseus
-        hands-free mic was selected). The headset's own hands-free output —
-        the render device with the same raw WDM-KS name — does play in call
-        mode, so beeps are routed there while such a mic is open.
-        Returns a sounddevice output device index or None.
-        """
-        if not mic_state.get("ok") or stream_ref.get("stream") is None:
-            return None
-        dev = mic_state.get("dev")
-        if dev is None:
-            return None
+    def _hf_render_device(raw=None):
+        """Output device index for a hands-free input device's raw name
+        (defaults to the currently open mic). None when there is none."""
+        if raw is None:
+            if not mic_state.get("ok") or stream_ref.get("stream") is None:
+                return None
+            dev = mic_state.get("dev")
+            if dev is None:
+                return None
+            try:
+                raw = sd.query_devices(dev)["name"]
+            except Exception:
+                return None
         try:
-            raw = sd.query_devices(dev)["name"]
             for i, d in enumerate(sd.query_devices()):
                 if d["max_output_channels"] > 0 and d["name"] == raw:
                     return i
@@ -1490,9 +1498,52 @@ def main():
             pass
         return None
 
+    def _open_beep_out(dev):
+        """Open the hands-free render pin silently; it stays open with the mic."""
+        if beep_out["stream"] is not None:
+            return True
+        try:
+            sr = int(round(sd.query_devices(dev)["default_samplerate"])) or 48000
+        except Exception:
+            sr = 48000
+
+        def _cb(outdata, frames, time_info, status):
+            w = beep_out["wave"]
+            if w is None:
+                outdata[:] = 0.0
+                return
+            i = beep_out["pos"]
+            chunk = w[i:i + frames]
+            outdata[:len(chunk), 0] = chunk
+            if len(chunk) < frames:
+                outdata[len(chunk):, 0] = 0.0
+                beep_out["wave"] = None
+            beep_out["pos"] = i + frames
+
+        try:
+            st = sd.OutputStream(samplerate=sr, channels=1, dtype="float32",
+                                 device=dev, callback=_cb)
+            st.start()
+        except Exception as e:
+            log.warning(f"Beep output #{dev} not opened: {e}")
+            return False
+        beep_out.update(stream=st, dev=dev, rate=sr, wave=None, pos=0)
+        log.info(f"Beep output opened: #{dev} @ {sr} Hz (hands-free, call mode)")
+        return True
+
+    def _close_beep_out():
+        st = beep_out.get("stream")
+        beep_out.update(stream=None, dev=None, rate=0, wave=None, pos=0)
+        if st is not None:
+            for action in ("stop", "close"):
+                try:
+                    getattr(st, action)()
+                except Exception:
+                    pass
+
     def _play_tone(dev, freq, dur):
-        """Sine beep on a specific output device (callback API — WDM-KS has no
-        blocking write). Returns True on success."""
+        """One-shot sine beep on an output device (callback API — WDM-KS has no
+        blocking write). Fallback when no persistent beep output is open."""
         try:
             sr = int(round(sd.query_devices(dev)["default_samplerate"])) or 48000
         except Exception:
@@ -1520,7 +1571,7 @@ def main():
                 done.wait(dur + 0.6)
             return True
         except Exception as e:
-            log.warning(f"Beep on output #{dev} failed ({e}); falling back to winsound")
+            log.warning(f"Beep on output #{dev} failed ({e})")
             return False
 
     def play_beep(freq, dur=0.12, kind=None):
@@ -1528,9 +1579,9 @@ def main():
 
         kind: "start" | "stop" | None — start/stop can be switched off on their
         own (tray → Beeps, or [feedback] beep_start / beep_stop in the ini).
-        While a Bluetooth hands-free mic is recording the beep goes to that
-        headset's hands-free output (its A2DP endpoint is muted in call mode);
-        otherwise winsound.Beep on the default output.
+        With a hands-free mic open the tone goes into that headset's hands-free
+        output (its A2DP endpoint is muted in call mode); otherwise winsound.Beep
+        on the default output.
         """
         enabled = SOUND_FEEDBACK and (BEEP_START if kind == "start" else
                                       BEEP_STOP if kind == "stop" else True)
@@ -1539,6 +1590,13 @@ def main():
             return
 
         def _b():
+            if beep_out["stream"] is not None and beep_out["rate"]:
+                sr = beep_out["rate"]
+                n = max(1, int(sr * dur))
+                t = np.arange(n, dtype=np.float32) / sr
+                beep_out["pos"] = 0
+                beep_out["wave"] = (0.35 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+                return
             dev = _hf_render_device()
             if dev is not None and _play_tone(dev, freq, dur):
                 return
@@ -1605,6 +1663,7 @@ def main():
                     getattr(s, action)()
                 except Exception:
                     pass
+        _close_beep_out()
 
     def ensure_stream():
         """(Re)open the input stream on the best mic available RIGHT NOW.
@@ -1742,6 +1801,13 @@ def main():
                 if best is not None and best[0] == mic_state.get("dev"):
                     return True
             # fall through and re-resolve
+
+        # Bluetooth hands-free mic: open its render pin BEFORE the capture
+        # stream (after a cold capture start the pin stays invalid).
+        if pref and beep_out["stream"] is None:
+            _bo = _hf_render_device(pref[0][1])
+            if _bo is not None:
+                _open_beep_out(_bo)
 
         last_err = None
         for dev, name in cands:
