@@ -1475,7 +1475,8 @@ def main():
     # all failed, while opening it first made every later open succeed). So
     # the beep output is opened silently right before the hands-free mic and
     # kept open while the mic is; beeps are queued into it as a sine wave.
-    beep_out = {"stream": None, "dev": None, "rate": 0, "wave": None, "pos": 0}
+    beep_out = {"stream": None, "dev": None, "rate": 0, "wave": None, "pos": 0,
+                "cb_frames": 0, "freq_log": ["?"], "start_queued": False}
 
     def _hf_render_device(raw=None):
         """Output device index for a hands-free input device's raw name
@@ -1508,18 +1509,25 @@ def main():
             sr = 48000
 
         def _cb(outdata, frames, time_info, status):
-            w = beep_out["wave"]
-            if w is None:
-                outdata[:] = 0.0
-                return
-            i = beep_out["pos"]
-            chunk = w[i:i + frames]
-            outdata[:len(chunk), 0] = chunk
-            if len(chunk) < frames:
-                outdata[len(chunk):, 0] = 0.0
-                beep_out["wave"] = None
-            beep_out["pos"] = i + frames
+            try:
+                beep_out["cb_frames"] = beep_out.get("cb_frames", 0) + frames
+                w = beep_out["wave"]
+                if w is None:
+                    outdata[:] = 0.0
+                    return
+                i = beep_out["pos"]
+                chunk = w[i:i + frames]
+                outdata[:len(chunk), 0] = chunk
+                if len(chunk) < frames:
+                    outdata[len(chunk):, 0] = 0.0
+                    beep_out["wave"] = None
+                    log.info(f"beep played: {freq_log[0]} (frames total {beep_out['cb_frames']}, status={status})")
+                beep_out["pos"] = i + frames
+            except Exception as e:
+                log.exception(f"beep callback error: {e}")
+                raise
 
+        freq_log = ["?"]
         try:
             st = sd.OutputStream(samplerate=sr, channels=1, dtype="float32",
                                  device=dev, callback=_cb)
@@ -1527,13 +1535,47 @@ def main():
         except Exception as e:
             log.warning(f"Beep output #{dev} not opened: {e}")
             return False
-        beep_out.update(stream=st, dev=dev, rate=sr, wave=None, pos=0)
+        beep_out.update(stream=st, dev=dev, rate=sr, wave=None, pos=0, cb_frames=0, freq_log=freq_log)
         log.info(f"Beep output opened: #{dev} @ {sr} Hz (hands-free, call mode)")
         return True
 
+    def _beep_out_flowing(wait=0.45):
+        """True when the open beep output is really consuming frames.
+
+        The WDM-KS render pin of a BT hands-free filter accepts its buffer
+        (~2730 frames = 0.17 s) and then either flows or stalls forever
+        (intermittent driver/SCO race). A stalled stream never plays a queued
+        tone, so it is closed and reopened.
+        """
+        f1 = beep_out.get("cb_frames", 0)
+        time.sleep(wait)
+        return beep_out.get("cb_frames", 0) > f1 + 300
+
+    def _ensure_beep_out():
+        """Open (or reopen) the hands-free beep output and verify it flows."""
+        if beep_out["stream"] is not None:
+            if _beep_out_flowing(0.25):
+                return True
+            log.info("beep output stalled — reopening")
+            _close_beep_out()
+        dev = _hf_render_device()
+        if dev is None:
+            return False
+        for attempt in range(3):
+            if not _open_beep_out(dev):
+                time.sleep(0.2)
+                continue
+            if _beep_out_flowing(0.45):
+                return True
+            log.info(f"beep output #{dev} stalled after open (attempt {attempt + 1}) — reopening")
+            _close_beep_out()
+            time.sleep(0.2)
+        log.warning(f"beep output #{dev} could not be started")
+        return False
+
     def _close_beep_out():
         st = beep_out.get("stream")
-        beep_out.update(stream=None, dev=None, rate=0, wave=None, pos=0)
+        beep_out.update(stream=None, dev=None, rate=0, wave=None, pos=0, start_queued=False)
         if st is not None:
             for action in ("stop", "close"):
                 try:
@@ -1574,6 +1616,16 @@ def main():
             log.warning(f"Beep on output #{dev} failed ({e})")
             return False
 
+    def _queue_tone(freq, dur):
+        """Put a sine of freq/dur into the open beep output (callback plays it)."""
+        sr = beep_out["rate"]
+        n = max(1, int(sr * dur))
+        t = np.arange(n, dtype=np.float32) / sr
+        beep_out["pos"] = 0
+        beep_out["freq_log"][0] = f"{freq:.0f} Hz {dur:.2f} s"
+        beep_out["wave"] = (0.35 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+        return n
+
     def play_beep(freq, dur=0.12, kind=None):
         """Non-blocking beep; a worker thread so the tone never stalls the hook.
 
@@ -1591,11 +1643,7 @@ def main():
 
         def _b():
             if beep_out["stream"] is not None and beep_out["rate"]:
-                sr = beep_out["rate"]
-                n = max(1, int(sr * dur))
-                t = np.arange(n, dtype=np.float32) / sr
-                beep_out["pos"] = 0
-                beep_out["wave"] = (0.35 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+                _queue_tone(freq, dur)
                 return
             dev = _hf_render_device()
             if dev is not None and _play_tone(dev, freq, dur):
@@ -1802,13 +1850,6 @@ def main():
                     return True
             # fall through and re-resolve
 
-        # Bluetooth hands-free mic: open its render pin BEFORE the capture
-        # stream (after a cold capture start the pin stays invalid).
-        if pref and beep_out["stream"] is None:
-            _bo = _hf_render_device(pref[0][1])
-            if _bo is not None:
-                _open_beep_out(_bo)
-
         last_err = None
         for dev, name in cands:
             disp = _pretty_mic_name(name)   # WDM-KS BT names carry CRLF + driver path
@@ -1872,6 +1913,12 @@ def main():
                         log.info(f"Audio stream opened: {disp} @ {rate} Hz (native, will resample)")
                     else:
                         log.info(f"Audio stream opened: {disp} @ {rate} Hz")
+                # Bluetooth hands-free mic: open the headset's own render pin
+                # AFTER the capture stream (the A2DP endpoint is muted in call
+                # mode; the hands-free pin plays — but only while SCO is up,
+                # and it must be opened after the capture, not before).
+                if "hands-free" in str(name).lower() or "головной телефон" in str(name).lower():
+                    _ensure_beep_out()
                 return True
 
         # Nothing opened. If we still HOLD a live stream, keep using it: an
