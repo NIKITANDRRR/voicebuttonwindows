@@ -1549,12 +1549,21 @@ def main():
         log.error(f"No working microphone found: {last_err}")
         set_tray(False, "No microphone found")
         return False
-    def _arm_start_cue():
-        """Beep "start" once the first audio block actually arrives.
+    def _stream_warm():
+        """True when the input stream is already open (keep_open) and running."""
+        s = stream_ref.get("stream")
+        return bool(s is not None and mic_state.get("ok") and getattr(s, "active", True))
 
-        A Bluetooth Hands-Free mic opens its stream instantly but delivers the
-        first samples 0.7-2.5 s later; an immediate beep sounds into the void
-        and the first word is lost. The cue thread also logs the delay.
+    def _arm_start_cue(beep=True):
+        """Start feedback: beep now if the stream is warm, else after first audio.
+
+        Opening a Bluetooth hands-free endpoint blocks 0.7-0.9 s before the
+        first sample arrives. A beep played at the key press on a COLD stream
+        sounds before any audio exists — the user starts talking at the beep
+        and the first word is lost — so a cold start beeps only when the first
+        block actually arrives (and logs the delay). A WARM stream (kept open
+        by [audio] keep_open) delivers audio at once, so the beep is played
+        immediately at the key press instead.
         """
         recording["gen"] += 1
         gen = recording["gen"]
@@ -1569,18 +1578,19 @@ def main():
                 log.warning("mic: no audio within 3 s after the key press (slow or silent device)")
             elif waited > 0.25:
                 log.info(f"mic: audio started {waited:.2f} s after the key press (slow device start)")
-            play_beep(880, 0.10, "start")
+            if beep:
+                play_beep(880, 0.10, "start")
 
         threading.Thread(target=_cue, daemon=True, name="vb-start-cue").start()
 
-    def start_recording():
+    def start_recording(cue_beep=True):
         recording["first"].clear()
         recording["frames"] = []
         recording["active"] = True
         overlay["visible"] = True
         set_tray(True, "Recording...")
         log.info("● Recording...")
-        _arm_start_cue()
+        _arm_start_cue(beep=cue_beep)
 
     def stop_and_transcribe():
         recording["active"] = False
@@ -1676,6 +1686,9 @@ def main():
         """Start writing the dictation into transcribations\\transc_*.tsc."""
         if state["mode"] != "idle":
             return False
+        warm = _stream_warm()
+        if warm:
+            play_beep(880, 0.10, "start")   # audio already flows — beep right now
         if not ensure_stream():
             return False
         folder = _file_app_dir() / "transcribations"
@@ -1694,7 +1707,7 @@ def main():
         recording["active"] = True
         state["mode"] = "file"
         overlay.update(visible=True, file=True, paused=False)
-        _arm_start_cue()
+        _arm_start_cue(beep=not warm)
         set_tray(True, "Recording to file...")
         log.info(f"● Recording (file) from {mic_state['name']!r} -> {path}")
         t = threading.Thread(target=file_recording_worker, daemon=True, name="vb-file",
@@ -1856,9 +1869,12 @@ def main():
 
         # Normal push-to-talk start
         if state["mode"] == "idle":
+            warm = _stream_warm()
+            if warm:
+                play_beep(880, 0.10, "start")   # audio already flows — beep right now
             if not ensure_stream():
                 return  # no mic at all — tray already says so
-            start_recording()
+            start_recording(cue_beep=not warm)
             state["mode"] = "ptt"
 
     def on_release(event):
@@ -1875,9 +1891,12 @@ def main():
             state["mode"] = "idle"
         else:
             if state["mode"] == "idle":
+                warm = _stream_warm()
+                if warm:
+                    play_beep(880, 0.10, "start")   # audio already flows — beep right now
                 if not ensure_stream():
                     return
-                start_recording()
+                start_recording(cue_beep=not warm)
             state["mode"] = "continuous"
             log.info("Continuous mode activated.")
 
