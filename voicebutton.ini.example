@@ -7,7 +7,12 @@
 [model]
 # gigaam = gigaam-v4-e2e-rnnt  ; GigaAM engine model (Russian + English, punctuation built in, ~255 MB)
 # language = ru          ; ru / auto
-# cache_dir =            ; empty = default cache (~/.cache/voicebutton)
+# cache_dir =            ; empty = default cache (~/.cache/voicebutton, then the
+#                        ; HuggingFace hub cache). A relative path is resolved
+#                        ; against this ini's folder: cache_dir = model makes
+#                        ; the whole folder self-contained — put the model files
+#                        ; right into model\ (config.json + v4_rnnt_*.onnx) and
+#                        ; no internet is needed on the target PC
 
 [audio]
 # mic =                  ; empty = system default input (works on any PC);

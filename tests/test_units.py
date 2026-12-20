@@ -215,6 +215,35 @@ def test_combo_str_orders_modifiers():
     assert vb._combo_str({"alt", "ctrl", "windows"}, "k") == "ctrl+alt+windows+k"
 
 
+def test_relative_cache_dir_is_relative_to_the_ini():
+    import tempfile
+    orig_ini, orig_dir = vb.CONFIG_FILE, vb.MODEL_CACHE_DIR
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            ini = Path(d) / "voicebutton.ini"
+            ini.write_text("[model]\ncache_dir = model\n", encoding="utf-8")
+            vb.CONFIG_FILE = ini
+            vb.MODEL_CACHE_DIR = None
+            vb._load_config_file()
+            assert vb.MODEL_CACHE_DIR == str(Path(d) / "model")
+    finally:
+        vb.CONFIG_FILE, vb.MODEL_CACHE_DIR = orig_ini, orig_dir
+
+
+def test_find_gigaam_local_accepts_a_flat_cache_dir():
+    import tempfile
+    orig_dir, orig_spec = vb.MODEL_CACHE_DIR, vb._gigaam_spec
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "config.json").write_text("{}", encoding="utf-8")
+            (Path(d) / "v4_rnnt_encoder.int8.onnx").write_bytes(b"x")
+            vb.MODEL_CACHE_DIR = d
+            vb._gigaam_spec = lambda name: ("istupakov/gigaam-v4-onnx", ["v4_rnnt_encoder.int8.onnx"])
+            assert vb._find_gigaam_local("gigaam-v4-e2e-rnnt") == d
+    finally:
+        vb.MODEL_CACHE_DIR, vb._gigaam_spec = orig_dir, orig_spec
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

@@ -137,6 +137,10 @@ def _load_config_file():
 
     _cache = parser.get("model", "cache_dir", fallback="").strip()
     if _cache:
+        # a relative cache_dir is relative to the ini/exe folder, so the whole
+        # folder (exe + ini + model\) can be moved or handed to another PC
+        if not os.path.isabs(_cache):
+            _cache = os.path.normpath(os.path.join(str(CONFIG_FILE.parent), _cache))
         MODEL_CACHE_DIR = _cache
 
 
@@ -965,8 +969,9 @@ def _find_gigaam_local(model_name):
     except Exception:
         return None
     cands = []
-    if MODEL_CACHE_DIR and gigaam_dir(model_name):
-        cands.append(gigaam_dir(model_name))
+    if MODEL_CACHE_DIR:
+        cands.append(MODEL_CACHE_DIR)                 # flat: cache_dir holds the model files itself
+        cands.append(os.path.join(MODEL_CACHE_DIR, model_name))
     cands.append(os.path.join(_gigaam_cache_root(), model_name))
     hub = os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "hub",
                        "models--" + repo_id.replace("/", "--"), "snapshots")

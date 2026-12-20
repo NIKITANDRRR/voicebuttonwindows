@@ -49,6 +49,15 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 
 **`voicebutton.exe`** — one portable file (~53 MB). No installer, no shortcuts, no registry entries: put it in any folder and run it. To remove the app, delete the file (and `~/.cache/voicebutton`, the model cache).
 
+**Self-contained folder (offline).** To hand the app to another user together with the model, put a `model` folder with the five model files next to `voicebutton.exe` (`config.json`, `v4_rnnt_encoder.int8.onnx`, `v4_rnnt_e2e_decoder.int8.onnx`, `v4_rnnt_e2e_joint.int8.onnx`, `v4_rnnt_e2e_vocab.txt` — they are in the cache `%USERPROFILE%\.cache\huggingface\hub\models--istupakov--gigaam-v4-onnx\snapshots\<hash>\`) and add to `voicebutton.ini`:
+
+```ini
+[model]
+cache_dir = model
+```
+
+A relative path is resolved against the ini/exe folder, so the folder can be renamed or moved. 7 files in total: the exe, the ini and the five model files; no internet needed on first run.
+
 ### VoiceButton — CPU only
 
 For **every** Windows PC or laptop, with or without a graphics card.
