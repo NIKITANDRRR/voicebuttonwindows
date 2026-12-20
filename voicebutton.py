@@ -188,7 +188,7 @@ _VAD_SESSION = None
 
 def _vad_model_path():
     """assets/silero_vad_v6.onnx: bundled dir when frozen (onefile extracts to
-    sys._MEIPASS, onedir keeps it in _internal\), repo folder otherwise."""
+    sys._MEIPASS, onedir keeps it in _internal), repo folder otherwise."""
     base = getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parent
     return Path(base) / "assets" / "silero_vad_v6.onnx"
 
@@ -1359,7 +1359,12 @@ def main():
             return {"Windows WDM-KS": 0, "Windows WASAPI": 1,
                     "Windows DirectSound": 2, "MME": 3}.get(name, 99)
 
-        _skip = ("переназнач", "remap", "vb-audio", "cable", "virtual", "steam")
+        # Junk endpoints that never carry a live voice: remap/primary-driver
+        # pseudo devices (the MME "Первичный драйвер записи звука" is the DEFAULT
+        # input on a PC with VB-Cable installed — picking it records silence),
+        # virtual cables and Virtual Desktop's virtual mic (VDVAD Wave).
+        _skip = ("переназнач", "remap", "первичный драйвер", "primary sound",
+                 "vb-audio", "cable", "virtual", "vdvad", "steam")
         try:
             devs = sd.query_devices()
         except Exception:
@@ -1419,7 +1424,8 @@ def main():
                     dflt = sd.default.device[0]
                     if dflt is not None and dflt >= 0:
                         d = devs[dflt]
-                        if d["max_input_channels"] > 0:
+                        if (d["max_input_channels"] > 0
+                                and not any(b in d["name"].lower() for b in _skip)):
                             dflt_pref = [(dflt, d["name"])]
                 except Exception:
                     dflt_pref = []
@@ -1427,7 +1433,10 @@ def main():
                   if i not in [p[0] for p in pref] and i not in [p[0] for p in dflt_pref]]
         others.sort(key=lambda t: (_api_prio(t[0]), t[0]))
 
-        cands = pref + dflt_pref + [(None, "System default")] + others
+        # Real devices before the bare "System default": when the default input
+        # is a virtual cable, opening it only records silence — try the ranked
+        # real endpoints (WDM-KS -> WASAPI -> DirectSound -> MME) first.
+        cands = pref + dflt_pref + others + [(None, "System default")]
 
         cur = stream_ref["stream"]
         cur_alive = cur is not None and mic_state["ok"] and getattr(cur, "active", True)
@@ -2135,7 +2144,7 @@ def main():
         Junk endpoints (remap / primary driver / line-in) are hidden.
         """
         _junk = ("переназнач", "remap", "первичный драйвер", "primary sound",
-                 "vb-audio", "cable", "virtual", "steam")
+                 "vb-audio", "cable", "virtual", "vdvad", "steam")
 
         def _is_line(name):
             ln = name.strip().lower()

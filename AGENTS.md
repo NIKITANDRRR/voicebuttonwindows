@@ -70,6 +70,7 @@ Output: `dist\voicebutton.exe` — the portable single-file exe
 ## Gotchas
 - No administrator rights needed for everyday use (owner's decision 16.12.2026): the hook and the paste work in ordinary windows; only elevated target windows are out of scope. B7 (flip the shortcut flag, the docs and the log line) is still pending in the backlog
 - If "Audio is SILENT" — wrong mic endpoint: pick the mic in the tray, or name it in the ini
+- On a PC with VB-Cable / Virtual Desktop installed the system default input is a virtual cable and the MME/DirectSound "default" endpoints are `CABLE Output` / `Первичный драйвер записи звука` — a fresh copy with no ini used to open the primary driver and record silence. `ensure_stream()` skips `первичный драйвер`, `primary sound`, `vdvad` too, the `sd.default.device[0]` fallback is skip-checked, and the candidate order is pref → host-API defaults → other real endpoints (WDM-KS → WASAPI → DirectSound → MME) → bare "System default" last
 - `speech_spans()` needs `assets/silero_vad_v6.onnx` — bundled via spec `datas` (onefile: `sys._MEIPASS/assets/`); without it the first dictation raises FileNotFoundError
 - pystray `Menu(*items)` does NOT accept a title string — a bare "str" among items crashes `_create_menu` AFTER the "Ready" log line. Submenus: `MenuItem("Title", Menu(*items))`. Always verify a new build by checking the process stays alive 30+s, not just by the log
 - "Ready" in the log is printed BEFORE the tray menu is built — it is NOT proof the app started
