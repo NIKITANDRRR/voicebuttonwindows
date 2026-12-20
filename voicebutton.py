@@ -449,6 +449,205 @@ def _save_ini_setting(section, key, value):
     log.info(f"Config saved: [{section}] {key} = {value} -> {CONFIG_FILE}")
 
 
+# ── Hotkey remapping (tray → Hotkeys…) ───────────────────────────────────
+# A hotkey is a single key ("f9") or a combo ("ctrl+shift+f9"). The picker
+# dialog lets the user click a field and press the new key; the choice is
+# saved to [hotkeys] of voicebutton.ini and the hooks are rebound live.
+KEY_SPECIAL = {
+    "Prior": "page up", "Next": "page down", "Pause": "pause", "Break": "pause",
+    "Scroll_Lock": "scroll lock", "Caps_Lock": "caps lock", "Num_Lock": "num lock",
+    "Insert": "insert", "Delete": "delete", "Home": "home", "End": "end",
+    "Tab": "tab", "BackSpace": "backspace", "Return": "enter", "Escape": "esc",
+    "space": "space", "Print": "print screen", "Menu": "apps",
+}
+KEY_MOD_KEYSYM = {"Control_L": "ctrl", "Control_R": "ctrl", "Shift_L": "shift", "Shift_R": "shift",
+                  "Alt_L": "alt", "Alt_R": "alt", "Meta_L": "windows", "Meta_R": "windows",
+                  "Super_L": "windows", "Super_R": "windows", "Win_L": "windows", "Win_R": "windows"}
+MOD_ORDER = ("ctrl", "shift", "alt", "windows")
+
+
+def _keysym_to_name(keysym):
+    """Tk keysym → keyboard-library key name ('F9' → 'f9')."""
+    if not keysym or keysym in KEY_MOD_KEYSYM:
+        return None
+    if keysym in KEY_SPECIAL:
+        return KEY_SPECIAL[keysym]
+    if len(keysym) >= 2 and keysym[0] == "F" and keysym[1:].isdigit():
+        return keysym.lower()
+    if len(keysym) == 1 and keysym.isascii() and keysym.isalnum():
+        return keysym.lower()
+    return None
+
+
+def _combo_str(mods, key):
+    """Build 'ctrl+shift+f9' in canonical modifier order."""
+    ordered = [m for m in MOD_ORDER if m in mods]
+    return "+".join(ordered + [key])
+
+
+def bind_combo_hotkey(name, on_down, on_up=None):
+    """Bind a combo like ctrl+shift+f9 with our own hold tracking.
+
+    keyboard.add_hotkey(trigger_on_release=True) does not fire on release for
+    combos, so push-to-talk never stopped. Here: down = the main key pressed
+    while all modifiers are held; up = the main key or any modifier released.
+    """
+    parts = [x.strip().lower() for x in name.split("+") if x.strip()]
+    mods, key = parts[:-1], parts[-1]
+    import keyboard as _kb
+    st = {"down": False}
+
+    def _press(e):
+        if st["down"]:
+            return
+        try:
+            if all(_kb.is_pressed(m) for m in mods):
+                st["down"] = True
+                on_down()
+        except Exception:
+            log.exception("combo press")
+
+    def _release(e):
+        if st["down"] and (getattr(e, "name", None) == key or getattr(e, "name", None) in mods):
+            st["down"] = False
+            if on_up:
+                try:
+                    on_up()
+                except Exception:
+                    log.exception("combo release")
+
+    _kb.on_press_key(key, _press, suppress=False)
+    for k in dict.fromkeys([key] + mods):
+        _kb.on_release_key(k, _release, suppress=False)
+    log.info(f"Hotkey combo: {name} (key={key}, mods={mods})")
+    return st
+
+
+def show_hotkey_dialog(current, selftest=None):
+    """Pick the hotkeys: click a field, then press a key (Ctrl/Shift/Alt allowed).
+
+    Returns {'ptt','continuous','history','file'} or None. One action = one key
+    or a combo (e.g. ctrl+shift+f9).
+    """
+    import tkinter as tk
+
+    rows = [("ptt", "Hold to talk"),
+            ("continuous", "Continuous recording (toggle)"),
+            ("history", "Paste from history"),
+            ("file", "Record to a .tsc file (toggle)")]
+    picked = dict(current)
+    waiting = {"slot": None}
+    held = set()
+    result = {"value": None}
+
+    root = tk.Tk()
+    root.title("VoiceButton — hotkeys")
+    root.resizable(False, False)
+    root.attributes("-topmost", True)
+
+    tk.Label(root, text="Hotkeys", font=("Segoe UI", 12, "bold")).pack(pady=(14, 2))
+    tk.Label(root, text="Click a field, then press a key — Ctrl, Shift or Alt may be held (Ctrl+Shift+F9).",
+             font=("Segoe UI", 9), fg="gray").pack(pady=(0, 8))
+
+    frame = tk.Frame(root)
+    frame.pack(fill="x", padx=16)
+    buttons = {}
+
+    def refresh():
+        for slot, _ in rows:
+            if waiting["slot"] == slot:
+                mods = [m for m in MOD_ORDER if m in held]
+                txt = ("+".join(mods + ["..."]) if mods else "press a key...").upper()
+            else:
+                txt = picked[slot].upper()
+            buttons[slot].config(text=txt)
+
+    def start_capture(slot):
+        waiting["slot"] = slot
+        held.clear()
+        refresh()
+        root.focus_force()
+
+    for slot, title in rows:
+        row = tk.Frame(frame)
+        row.pack(fill="x", pady=3)
+        tk.Label(row, text=title, width=30, anchor="w").pack(side="left")
+        b = tk.Button(row, width=22, text=picked[slot].upper(),
+                      command=lambda s=slot: start_capture(s))
+        b.pack(side="left")
+        buttons[slot] = b
+
+    err = tk.Label(root, text="", fg="#b00020", font=("Segoe UI", 9))
+    err.pack(pady=(6, 0))
+
+    def on_key(event):
+        if waiting["slot"] is None:
+            return None
+        ks = event.keysym
+        if ks in KEY_MOD_KEYSYM:
+            held.add(KEY_MOD_KEYSYM[ks])
+            refresh()
+            return "break"
+        name = _keysym_to_name(ks)
+        if not name:
+            err.config(text="This key is not supported — use F1–F12, Pause, Insert, a letter...")
+            return "break"
+        combo = _combo_str(held, name)
+        slot = waiting["slot"]
+        if combo in {v for k, v in picked.items() if k != slot}:
+            err.config(text=f"{combo.upper()} is already used by another action")
+            return "break"
+        picked[slot] = combo
+        waiting["slot"] = None
+        held.clear()
+        err.config(text="")
+        refresh()
+        return "break"
+
+    def on_key_release(event):
+        if event.keysym in KEY_MOD_KEYSYM:
+            held.discard(KEY_MOD_KEYSYM[event.keysym])
+            if waiting["slot"] is not None:
+                refresh()
+
+    root.bind("<KeyPress>", on_key)
+    root.bind("<KeyRelease>", on_key_release)
+
+    def ok():
+        if len(set(picked.values())) != len(picked):
+            err.config(text="The keys must be different")
+            return
+        result["value"] = dict(picked)
+        root.destroy()
+
+    btns = tk.Frame(root)
+    btns.pack(pady=12)
+    tk.Button(btns, text="Save", width=12, command=ok).pack(side="left", padx=4)
+    tk.Button(btns, text="Cancel", width=12, command=lambda: root.destroy()).pack(side="left", padx=4)
+
+    root.update_idletasks()
+    w, h = root.winfo_width(), root.winfo_height()
+    root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 2}")
+
+    if selftest:                      # for the automated test: (slot, [keysym, ...])
+        slot, keys = selftest
+        keys = list(keys) if isinstance(keys, (list, tuple)) else [keys]
+
+        def _auto(i=0):
+            if i == 0:
+                start_capture(slot)
+            if i < len(keys):
+                root.event_generate(f"<KeyPress-{keys[i]}>")
+                root.after(80, lambda: _auto(i + 1))
+            else:
+                root.after(100, ok)
+
+        root.after(150, _auto)
+
+    root.mainloop()
+    return result["value"]
+
+
 # ── Clipboard: CF_LOCALE + CF_HTML (Outlook / Word proofing language) ────
 # Office takes the proofing language of pasted text from the clipboard's
 # CF_LOCALE entry. pyperclip sets only CF_UNICODETEXT, so Windows reports no
@@ -1260,11 +1459,73 @@ def main():
             block = indata[:, 0]
             overlay["level"] = float(np.sqrt(np.mean(block ** 2)))
 
+    def _hf_render_device():
+        """Output device of the Bluetooth hands-free headset that is recording.
+
+        While a hands-free capture stream is open the headset sits in call mode
+        and mutes its A2DP (music) endpoint — a winsound.Beep played to the
+        default output is then inaudible (the loopback still shows the
+        samples, which is why the beep seemed to "disappear" once the Baseus
+        hands-free mic was selected). The headset's own hands-free output —
+        the render device with the same raw WDM-KS name — does play in call
+        mode, so beeps are routed there while such a mic is open.
+        Returns a sounddevice output device index or None.
+        """
+        if not mic_state.get("ok") or stream_ref.get("stream") is None:
+            return None
+        dev = mic_state.get("dev")
+        if dev is None:
+            return None
+        try:
+            raw = sd.query_devices(dev)["name"]
+            for i, d in enumerate(sd.query_devices()):
+                if d["max_output_channels"] > 0 and d["name"] == raw:
+                    return i
+        except Exception:
+            pass
+        return None
+
+    def _play_tone(dev, freq, dur):
+        """Sine beep on a specific output device (callback API — WDM-KS has no
+        blocking write). Returns True on success."""
+        try:
+            sr = int(round(sd.query_devices(dev)["default_samplerate"])) or 48000
+        except Exception:
+            sr = 48000
+        n = max(1, int(sr * dur))
+        t = np.arange(n, dtype=np.float32) / sr
+        wave = (0.35 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+        pos = [0]
+        done = threading.Event()
+
+        def _cb(outdata, frames, time_info, status):
+            i = pos[0]
+            chunk = wave[i:i + frames]
+            outdata[:len(chunk), 0] = chunk
+            if len(chunk) < frames:
+                outdata[len(chunk):, 0] = 0.0
+                done.set()
+                raise sd.CallbackStop
+            pos[0] = i + frames
+
+        try:
+            with sd.OutputStream(samplerate=sr, channels=1, dtype="float32",
+                                 device=dev, callback=_cb) as o:
+                o.start()
+                done.wait(dur + 0.6)
+            return True
+        except Exception as e:
+            log.warning(f"Beep on output #{dev} failed ({e}); falling back to winsound")
+            return False
+
     def play_beep(freq, dur=0.12, kind=None):
-        """Non-blocking beep; a worker thread so winsound never stalls the hook.
+        """Non-blocking beep; a worker thread so the tone never stalls the hook.
 
         kind: "start" | "stop" | None — start/stop can be switched off on their
         own (tray → Beeps, or [feedback] beep_start / beep_stop in the ini).
+        While a Bluetooth hands-free mic is recording the beep goes to that
+        headset's hands-free output (its A2DP endpoint is muted in call mode);
+        otherwise winsound.Beep on the default output.
         """
         enabled = SOUND_FEEDBACK and (BEEP_START if kind == "start" else
                                       BEEP_STOP if kind == "stop" else True)
@@ -1273,6 +1534,9 @@ def main():
             return
 
         def _b():
+            dev = _hf_render_device()
+            if dev is not None and _play_tone(dev, freq, dur):
+                return
             try:
                 import winsound
                 winsound.Beep(freq, int(dur * 1000))
@@ -2027,7 +2291,7 @@ def main():
     # in the keyboard listener thread and would otherwise be silently swallowed)
     # logs its entry and error instead of killing the hotkeys.
     def _safe_hotkey(name, fn):
-        def _wrapped(event):
+        def _wrapped(event=None):
             try:
                 log.info(f"[hotkey] {name}")
                 fn(event)
@@ -2035,14 +2299,68 @@ def main():
                 log.error(f"Hotkey handler {name} failed: {e}", exc_info=True)
         return _wrapped
 
-    keyboard.on_press_key(HOTKEY, _safe_hotkey("ptt-press", on_press), suppress=False)
-    keyboard.on_release_key(HOTKEY, _safe_hotkey("ptt-release", on_release), suppress=False)
-    keyboard.on_press_key(CONTINUOUS_HOTKEY, _safe_hotkey("continuous", on_continuous), suppress=False)
-    keyboard.on_press_key(HISTORY_KEY, _safe_hotkey("history", on_history), suppress=False)
-    keyboard.on_press_key(FILE_HOTKEY, _safe_hotkey("file", on_file_hotkey), suppress=False)
+    def register_hotkeys():
+        """(Re)bind the four hotkeys to the current HOTKEY / CONTINUOUS_HOTKEY /
+        HISTORY_KEY / FILE_HOTKEY. A single key goes through keyboard.on_press_key,
+        a combo (ctrl+shift+f9) through bind_combo_hotkey()."""
+        try:
+            keyboard.unhook_all()
+        except Exception:
+            pass
+
+        def _bind(name, down, up=None):
+            if not name:
+                return
+            if "+" in name:
+                try:
+                    bind_combo_hotkey(name, down, up)
+                except Exception as e:
+                    log.error(f"Hotkey '{name}' not registered: {e}")
+                return
+            try:
+                keyboard.on_press_key(name, down, suppress=False)
+                if up:
+                    keyboard.on_release_key(name, up, suppress=False)
+            except Exception as e:
+                log.error(f"Hotkey '{name}' not registered: {e}")
+
+        _bind(HOTKEY, _safe_hotkey("ptt-press", on_press), _safe_hotkey("ptt-release", on_release))
+        _bind(CONTINUOUS_HOTKEY, _safe_hotkey("continuous", on_continuous))
+        _bind(HISTORY_KEY, _safe_hotkey("history", on_history))
+        _bind(FILE_HOTKEY, _safe_hotkey("file", on_file_hotkey))
+
+    register_hotkeys()
 
     log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
              f"{HISTORY_KEY.upper()} pastes history, {FILE_HOTKEY.upper()} records to a .tsc file.")
+
+    def _choose_hotkeys(icon, item):
+        """Tray → Hotkeys…: pick new keys in a dialog, save them to the ini and
+        rebind the hooks at once (no restart — the model stays loaded)."""
+        def _ask():
+            global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, FILE_HOTKEY
+            try:
+                keyboard.unhook_all()   # a key pressed in the dialog must not start a recording
+            except Exception:
+                pass
+            try:
+                picked = show_hotkey_dialog({"ptt": HOTKEY, "continuous": CONTINUOUS_HOTKEY,
+                                             "history": HISTORY_KEY, "file": FILE_HOTKEY})
+                if picked:
+                    HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, FILE_HOTKEY = (
+                        picked["ptt"], picked["continuous"], picked["history"], picked["file"])
+                    for k in ("ptt", "continuous", "history", "file"):
+                        _save_ini_setting("hotkeys", k, picked[k])
+                    log.info(f"Hotkeys changed: {HOTKEY} / {CONTINUOUS_HOTKEY} / {HISTORY_KEY} / {FILE_HOTKEY}")
+            except Exception:
+                log.exception("Hotkey dialog failed")
+            register_hotkeys()
+            try:
+                if icon_ref["icon"]:
+                    icon_ref["icon"].menu = build_menu()
+            except Exception:
+                pass
+        threading.Thread(target=_ask, daemon=True).start()
 
     # ── Tray menu ───────────────────────────────────────────
     # Find model cache path for info display
@@ -2243,6 +2561,7 @@ def main():
             items.append(pystray.Menu.SEPARATOR)
         items += [
             pystray.MenuItem("Microphone", pystray.Menu(*build_mic_menu())),
+            pystray.MenuItem("Hotkeys…", _choose_hotkeys),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Beeps", pystray.Menu(*build_beep_menu())),
             pystray.Menu.SEPARATOR,

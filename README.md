@@ -43,7 +43,7 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 - **Paste that lands** — transcription and Ctrl+V run off the keyboard-hook thread, so the text reaches the target window even while the model is busy
 - **Russian punctuation** — the engine adds commas, periods, and question marks; domain terms (Метраникс, ТФВС, САКВ…) are kept in canonical spelling
 - **System tray app** — no console window; green/red mic icon shows status; microphone, beeps and history live in the tray
-- **Configurable** — hotkeys, mic, beeps, paste locale, domain terms (tray menus or `voicebutton.ini`)
+- **Configurable** — hotkeys (tray → **Hotkeys…**: any key or combo like `ctrl+shift+f9`, saved to the ini and rebound live), mic, beeps, paste locale, domain terms (tray menus or `voicebutton.ini`)
 
 ## Download
 

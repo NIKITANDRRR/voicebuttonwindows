@@ -25,6 +25,7 @@
                          ; (exclusive WDM-KS endpoints block other apps).
 
 [hotkeys]
+                         ; also editable in the tray: Hotkeys… (any key or a combo like ctrl+shift+f9)
 # ptt = f9               ; hold to record
 # continuous = f10       ; press once to toggle continuous recording
 # history = f8           ; paste from history (each press goes one step back)

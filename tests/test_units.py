@@ -199,6 +199,22 @@ def test_file_recording_worker_flushes_the_tail():
     assert text.strip() == "сегмент"
 
 
+def test_keysym_to_name_accepts_fkeys_and_letters():
+    assert vb._keysym_to_name("F9") == "f9"
+    assert vb._keysym_to_name("F12") == "f12"
+    assert vb._keysym_to_name("a") == "a"
+    assert vb._keysym_to_name("Insert") == "insert"
+    assert vb._keysym_to_name("Pause") == "pause"
+    assert vb._keysym_to_name("Shift_L") is None      # a modifier alone is not a key
+    assert vb._keysym_to_name("dead_acute") is None
+
+
+def test_combo_str_orders_modifiers():
+    assert vb._combo_str({"shift", "ctrl"}, "f9") == "ctrl+shift+f9"
+    assert vb._combo_str(set(), "f9") == "f9"
+    assert vb._combo_str({"alt", "ctrl", "windows"}, "k") == "ctrl+alt+windows+k"
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
