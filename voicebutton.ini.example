@@ -22,12 +22,21 @@
                          ; disconnected Bluetooth), the app automatically
                          ; falls back to the system default input and picks
                          ; the named one up again when it returns.
+# keep_open = 0          ; seconds to keep the mic stream open after a dictation
+                         ; (0 = close at once). A Bluetooth headset switches
+                         ; A2DP<->HFP on every open/close (music cut, hiss, the
+                         ; first samples 0.7-2.5 s late); 20 keeps it in call
+                         ; mode between presses. While open the mic is held
+                         ; (exclusive WDM-KS endpoints block other apps).
 
 [hotkeys]
 # ptt = f9               ; hold to record
 # continuous = f10       ; press once to toggle continuous recording
 # history = f8           ; paste from history (each press goes one step back)
 # history_size = 10      ; number of recent dictations kept
+# file = f11             ; record a long dictation straight into a text file:
+                         ; transcribations\transc_HHMMSS_DDMMYYYY.tsc
+                         ; (press again to stop; pause/finish buttons on the overlay)
 
 [prompt]
 # Punctuation sample + terms are combined into Whisper's initial prompt (~224 tokens).
@@ -38,6 +47,13 @@
 # Known mishearings repaired after transcription (GigaAM): misheard=correct pairs,
 # added to the built-ins (скв=САКВ, сакаве=САКВ, тфлс=ТФВС, тфс=ТФВС, метроникс=Метраникс...).
 # fix = посаг=САКВ
+
+[paste]
+# CF_LOCALE + CF_HTML on the clipboard: Word/Outlook take the proofing language
+# from CF_LOCALE (without it Russian dictation is tagged English and every word
+# gets a red squiggle).
+# locale = auto          ; auto = from `language` / off / ru / en / de / ... / a numeric LCID
+# format = auto          ; auto = HTML fragment + plain text / text = plain text only
 
 [feedback]
 # sound = true           ; master switch for beeps

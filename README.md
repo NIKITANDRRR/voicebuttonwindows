@@ -33,6 +33,7 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 - **Release F9** → transcribes and pastes the text at the cursor position
 - **Press F10** → continuous mode (for long dictation), press F10 again to stop
 - **Press F8** → paste an earlier dictation (each press goes one step back)
+- **Press F11** → long dictation straight into a file: `transcribations\transc_HHMMSS_DDMMYYYY.tsc` (press again to stop; pause/finish buttons on the overlay)
 - **Clipboard preserved** — your existing clipboard content is saved and restored after paste
 
 ## Features
@@ -47,9 +48,9 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 
 ## Download
 
-Two builds, one per engine. Both are single EXEs — no installer.
+Two builds, one per engine. Both are onedir bundles (`voicebutton.exe` + `_internal\`, no installer): unpack the zip, run `voicebutton.exe`.
 
-### VoiceButton — `voicebutton-cpu.exe` — recommended
+### VoiceButton — `voicebutton-cpu.zip` — recommended
 
 The main build, for **every** Windows PC or laptop, with or without a graphics card.
 
@@ -58,7 +59,7 @@ The main build, for **every** Windows PC or laptop, with or without a graphics c
 - Size: 100 MB download
 - Works on any x64 processor; no NVIDIA driver, no CUDA, nothing to configure
 
-### `voicebutton-medium.exe` — for NVIDIA owners who prefer Whisper
+### `voicebutton-medium.zip` — for NVIDIA owners who prefer Whisper
 
 - Engine: **Whisper medium** on CUDA, any language, 1.5 GB model on first run
 - Needs an NVIDIA GPU with 6 GB+ VRAM and a recent driver
@@ -66,7 +67,7 @@ The main build, for **every** Windows PC or laptop, with or without a graphics c
 - GigaAM is on board too: switch with tray → **Engine**
 
 1. Go to [Releases](../../releases)
-2. Download the build. Not sure? Take `voicebutton-cpu.exe`.
+2. Download the build, unpack the zip. Not sure? Take `voicebutton-cpu.zip`.
 3. **Right-click → Run as Administrator** (required for the keyboard hook)
 4. Hold F9 and speak
 
@@ -108,6 +109,10 @@ and uncomment what you need — the ini wins over code defaults.
 | `HOTKEY` | `"f9"` | Push-to-talk key (hold) |
 | `CONTINUOUS_HOTKEY` | `"f10"` | Continuous mode toggle |
 | `HISTORY_KEY` | `"f8"` | Paste from history (repeated presses go further back) |
+| `FILE_HOTKEY` | `"f11"` | Record a long dictation into `transcribations\transc_*.tsc` (press again to stop) |
+| `KEEP_OPEN_S` | `0.0` | Seconds to keep the mic stream open after a dictation (0 = close at once; 20 helps Bluetooth headsets — no A2DP↔HFP switching, no hiss) |
+| `PASTE_LOCALE` | `"auto"` | CF_LOCALE of the pasted text: `auto` = from `LANGUAGE`, `off`, or a language code / numeric LCID |
+| `PASTE_FORMAT` | `"auto"` | `auto` = CF_HTML + text (Word/Outlook proofing language, zero letter-spacing), `text` = plain text |
 | `SOUND_FEEDBACK` | `true` | Master switch for beeps; `beep_start` / `beep_stop` switch them separately |
 | `OVERLAY_ENABLED` | `true` | Mic level bar bottom-right while recording |
 | `VOCABULARY` | `["Метраникс", ...]` | Domain terms: appended to the initial prompt (Whisper), canonical spelling restored after transcription (GigaAM) |
@@ -194,7 +199,7 @@ pip install pyinstaller
 pyinstaller voicebutton.spec
 ```
 
-Output: `dist/voicebutton.exe`
+Output: `dist/voicebutton\voicebutton.exe` (+ `dist/voicebutton\_internal\`) — run the exe from that folder
 
 ### Building the releases
 
@@ -203,18 +208,19 @@ Output: `dist/voicebutton.exe`
 .venv\Scripts\python.exe build_releases.py cpu      # one of them
 ```
 
-One source, two EXEs. The script patches two defaults in `voicebutton.py` before
+One source, two onedir bundles (`dist/voicebutton-cpu\`, `dist/voicebutton-medium\`)
+plus a zip of each for the release. The script patches two defaults in `voicebutton.py` before
 each PyInstaller run and restores them afterwards: `MODEL_SIZE` and `ENGINE` —
-`gigaam` for `voicebutton-cpu.exe`, `auto` for `voicebutton-medium.exe`. The CPU
+`gigaam` for `voicebutton-cpu`, `auto` for `voicebutton-medium`. The CPU
 build also sets `VOICEBUTTON_VARIANT=cpu` for the spec, which leaves the CUDA runtime
 out of the bundle (100 MB instead of ~790 MB).
 
 A green build log proves nothing about runtime DLLs, so check the artifact and run it:
 
 ```bash
-.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton-cpu.exe dist\voicebutton-medium.exe
-dist\voicebutton-cpu.exe --selftest            # exit code 0 + %TEMP%\voicebutton-selftest.json
-.venv\Scripts\python.exe tests\test_units.py   # 12 unit tests, no device needed
+.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton-cpu dist\voicebutton-medium
+dist\voicebutton-cpu\voicebutton.exe --selftest   # exit code 0 + %TEMP%\voicebutton-selftest.json
+.venv\Scripts\python.exe tests\test_units.py      # 17 unit tests, no device needed
 ```
 
 ## How it works
@@ -224,7 +230,7 @@ F9 held → the best available mic endpoint is opened (any host API; native rate
 F9 released → mic released; a worker thread transcribes
             (GigaAM: VAD gate → domain-term repair → punctuation at pauses
             | Whisper: VAD + Russian punctuation hint)
-            → text copied to clipboard
+            → text copied to clipboard (CF_LOCALE + CF_HTML: Word/Outlook keep the language)
             → Ctrl+V pasted at cursor from a worker thread
             → original clipboard restored
 ```

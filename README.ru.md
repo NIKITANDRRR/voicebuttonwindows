@@ -33,6 +33,7 @@ VoiceButton работает в системном трее и позволяе�
 - **Отпустите F9** → запись распознаётся, и текст вставляется в позицию курсора
 - **Нажмите F10** → непрерывный режим (для длинных диктовок); чтобы остановить, нажмите F10 ещё раз
 - **Нажмите F8** → вставка предыдущей диктовки (каждое следующее нажатие идёт на шаг назад)
+- **Нажмите F11** → длинная диктовка сразу в файл: `transcribations\transc_HHMMSS_DDMMYYYY.tsc` (нажать ещё раз — остановить; кнопки паузы/финиша на полосе-оверлее)
 - **Буфер обмена сохраняется** — его текущее содержимое запоминается перед вставкой и восстанавливается после неё
 
 ## Возможности
@@ -47,9 +48,9 @@ VoiceButton работает в системном трее и позволяе�
 
 ## Скачать
 
-Две сборки, по одной на движок. Каждая — это один EXE-файл, без установщика.
+Две сборки, по одной на движок. Каждая — папка onedir (`voicebutton.exe` + `_internal\`, без установщика): распакуйте zip и запустите `voicebutton.exe`.
 
-### VoiceButton — `voicebutton-cpu.exe` — рекомендуемая сборка
+### VoiceButton — `voicebutton-cpu.zip` — рекомендуемая сборка
 
 Основная сборка — для **любого** компьютера или ноутбука с Windows, с видеокартой или без.
 
@@ -58,7 +59,7 @@ VoiceButton работает в системном трее и позволяе�
 - Размер загрузки: 100 МБ
 - Работает на любом x64-процессоре; без драйвера NVIDIA, без CUDA, ничего настраивать не нужно
 
-### `voicebutton-medium.exe` — для тех, у кого есть видеокарта NVIDIA и кто предпочитает Whisper
+### `voicebutton-medium.zip` — для тех, у кого есть видеокарта NVIDIA и кто предпочитает Whisper
 
 - Движок: **Whisper medium** на CUDA, любой язык, модель на 1,5 ГБ при первом запуске
 - Нужна видеокарта NVIDIA с видеопамятью от 6 ГБ и свежим драйвером
@@ -66,7 +67,7 @@ VoiceButton работает в системном трее и позволяе�
 - GigaAM тоже есть: переключение через трей → **Engine**
 
 1. Откройте [Releases](../../releases)
-2. Скачайте сборку. Не уверены? Берите `voicebutton-cpu.exe`.
+2. Скачайте сборку, распакуйте zip. Не уверены? Берите `voicebutton-cpu.zip`.
 3. **Правой кнопкой → Запуск от имени администратора** (нужен для хука клавиатуры)
 4. Зажмите F9 и говорите
 
@@ -108,6 +109,10 @@ python voicebutton.py
 | `HOTKEY` | `"f9"` | Клавиша push-to-talk (зажать и удерживать) |
 | `CONTINUOUS_HOTKEY` | `"f10"` | Переключение непрерывного режима |
 | `HISTORY_KEY` | `"f8"` | Вставка из истории (повторные нажатия идут дальше назад) |
+| `FILE_HOTKEY` | `"f11"` | Длинная диктовка в файл `transcribations\transc_*.tsc` (нажать ещё раз — остановить) |
+| `KEEP_OPEN_S` | `0.0` | Сколько секунд держать поток микрофона открытым после диктовки (0 = закрыть сразу; 20 помогает Bluetooth-гарнитуре — нет переключения A2DP↔HFP и шипения) |
+| `PASTE_LOCALE` | `"auto"` | CF_LOCALE вставляемого текста: `auto` = из `LANGUAGE`, `off`, или код языка / числовой LCID |
+| `PASTE_FORMAT` | `"auto"` | `auto` = CF_HTML + текст (язык проверки Word/Outlook, нулевой разряд), `text` = только текст |
 | `SOUND_FEEDBACK` | `true` | Общий переключатель звуковых сигналов; `beep_start` / `beep_stop` включают их по отдельности |
 | `OVERLAY_ENABLED` | `true` | Индикатор уровня микрофона в правом нижнем углу во время записи |
 | `VOCABULARY` | `["Метраникс", ...]` | Термины предметной области: добавляются к начальному промпту (Whisper), каноническое написание восстанавливается после распознавания (GigaAM) |
@@ -193,7 +198,7 @@ pip install pyinstaller
 pyinstaller voicebutton.spec
 ```
 
-Результат: `dist/voicebutton.exe`
+Результат: `dist/voicebutton\voicebutton.exe` (+ `dist/voicebutton\_internal\`) — запускать exe из этой папки
 
 ### Сборка релизов
 
@@ -202,9 +207,10 @@ pyinstaller voicebutton.spec
 .venv\Scripts\python.exe build_releases.py cpu      # one of them
 ```
 
-Один исходный код, два EXE. Перед каждым запуском PyInstaller скрипт изменяет два значения
+Один исходный код, две папки onedir (`dist/voicebutton-cpu\`, `dist/voicebutton-medium\`)
+и zip каждой для релиза. Перед каждым запуском PyInstaller скрипт изменяет два значения
 по умолчанию в `voicebutton.py`, а после восстанавливает их: `MODEL_SIZE` и `ENGINE` —
-`gigaam` для `voicebutton-cpu.exe`, `auto` для `voicebutton-medium.exe`. Сборка CPU
+`gigaam` для `voicebutton-cpu`, `auto` для `voicebutton-medium`. Сборка CPU
 также задаёт `VOICEBUTTON_VARIANT=cpu` для spec-файла — так среда выполнения CUDA
 остаётся вне комплекта (100 МБ вместо ~790 МБ).
 
@@ -212,9 +218,9 @@ pyinstaller voicebutton.spec
 проверьте артефакт и запустите его:
 
 ```bash
-.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton-cpu.exe dist\voicebutton-medium.exe
-dist\voicebutton-cpu.exe --selftest            # exit code 0 + %TEMP%\voicebutton-selftest.json
-.venv\Scripts\python.exe tests\test_units.py   # 12 unit tests, no device needed
+.venv\Scripts\python.exe scripts\verify_bundle.py dist\voicebutton-cpu dist\voicebutton-medium
+dist\voicebutton-cpu\voicebutton.exe --selftest   # exit code 0 + %TEMP%\voicebutton-selftest.json
+.venv\Scripts\python.exe tests\test_units.py      # 17 unit tests, no device needed
 ```
 
 ## Как это работает

@@ -115,6 +115,83 @@ def test_speech_spans_silence_is_empty():
     assert vb.speech_spans(np.zeros(vb.SAMPLE_RATE * 5, dtype=np.float32)) == []
 
 
+def test_paste_lcid_follows_language_and_override():
+    saved_locale, saved_lang = vb.PASTE_LOCALE, vb.LANGUAGE
+    try:
+        vb.LANGUAGE = "ru"
+        vb.PASTE_LOCALE = "auto"
+        assert vb.paste_lcid() == 0x0419
+        vb.LANGUAGE = "en"
+        assert vb.paste_lcid() == 0x0409
+        vb.PASTE_LOCALE = "off"
+        assert vb.paste_lcid() is None
+        vb.PASTE_LOCALE = "de"
+        assert vb.paste_lcid() == 0x0407
+        vb.PASTE_LOCALE = "1049"          # explicit LCID
+        assert vb.paste_lcid() == 1049
+    finally:
+        vb.PASTE_LOCALE, vb.LANGUAGE = saved_locale, saved_lang
+
+
+def test_html_payload_offsets_point_at_the_fragment():
+    payload = vb._html_payload("Привет <мир>", "ru-RU")
+    head, _, _doc = payload.decode("utf-8").partition("<html>")
+    fields = dict(line.split(":", 1) for line in head.splitlines() if ":" in line)
+    start_html, end_html = int(fields["StartHTML"]), int(fields["EndHTML"])
+    start_frag, end_frag = int(fields["StartFragment"]), int(fields["EndFragment"])
+    assert payload[start_html:start_html + 6] == b"<html>"
+    assert end_html == len(payload)
+    assert payload[start_frag:start_frag + 6] == b"<span "
+    assert payload[end_frag - 7:end_frag] == b"</span>"
+    assert b'lang="ru-RU"' in payload
+    assert b"letter-spacing:0.0pt" in payload
+    assert "Привет &lt;мир&gt;".encode("utf-8") in payload
+
+
+def test_tsc_file_name_format():
+    import time as _t
+    name = vb.tsc_file_name(_t.strptime("231512 25122026", "%H%M%S %d%m%Y"))
+    assert name == "transc_231512_25122026.tsc"
+
+
+def test_mic_model_and_pretty_name():
+    hfp = "Головной телефон (@System32\\drivers\\bthhfenum.sys,#2;%1 Hands-Free%0\r\n;(Baseus Bowie H1s))"
+    assert vb._mic_model(hfp) == "baseus bowie h1s"
+    assert vb._mic_model("Головной телефон (Baseus Bowie ") == "baseus bowie"
+    assert vb._mic_model("Головной телефон (Baseus Bowie H1s)") == "baseus bowie h1s"
+    assert vb._pretty_mic_name(hfp) == "Hands-Free (Baseus Bowie H1s)"
+    assert "\n" not in vb._pretty_mic_name(hfp)
+    assert vb._pretty_mic_name("Микрофон (Realtek(R) Audio)") == "Микрофон (Realtek(R) Audio)"
+
+
+def test_file_recording_worker_flushes_the_tail():
+    import tempfile
+    import threading
+    import time as _t
+    audio = np.sin(2 * np.pi * 220 * np.arange(int(vb.SAMPLE_RATE * 1.6)) / vb.SAMPLE_RATE).astype(np.float32)
+    pos = {"i": 0}
+
+    def get_audio():
+        if pos["i"] >= len(audio):
+            return np.zeros(0, dtype=np.float32)
+        chunk = audio[pos["i"]:pos["i"] + int(vb.SAMPLE_RATE * 0.2)]
+        pos["i"] += chunk.size
+        return chunk
+
+    stop = threading.Event()
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / vb.tsc_file_name()
+        t = threading.Thread(target=vb.file_recording_worker,
+                             args=(str(path), stop, get_audio, lambda: False,
+                                   lambda seg: "сегмент"), daemon=True)
+        t.start()
+        _t.sleep(0.7)
+        stop.set()
+        t.join(5)
+        text = path.read_text(encoding="utf-8")
+    assert text.strip() == "сегмент"
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

@@ -1,22 +1,28 @@
 """
-Build the release EXEs from ONE source. The variants differ only by what this
-script patches before each PyInstaller run (and restores afterwards):
+Build the release bundles from ONE source. The variants differ only by what
+this script patches before each PyInstaller run (and restores afterwards):
 
-  dist/voicebutton-cpu.exe     THE build, recommended everywhere: GigaAM-v4 engine
-                               (Russian + English) on any x64 CPU, no GPU needed,
-                               no CUDA runtime inside (100 MB)
-  dist/voicebutton-medium.exe  for NVIDIA owners who prefer Whisper: medium on CUDA,
-                               any language, with the CUDA runtime bundled (~790 MB)
+  dist/voicebutton-cpu/       THE build, recommended everywhere: GigaAM-v4 engine
+                              (Russian + English) on any x64 CPU, no GPU needed,
+                              no CUDA runtime inside
+  dist/voicebutton-medium/    for NVIDIA owners who prefer Whisper: medium on CUDA,
+                              any language, with the CUDA runtime bundled
+
+Both are onedir bundles (voicebutton.exe + _internal\\, run voicebutton.exe):
+onefile unpacked ~280 MB into %TEMP%\\_MEIxxxxx on every start — 1.5-2.5 s of
+copying plus up to 12 s of antivirus scan on a fresh exe before the tray icon
+appeared. The script also packs each folder into <name>.zip — that zip is what
+a GitHub Release asset should be.
 
 In git there is nothing to branch: one commit, one tag, one GitHub Release
-with the EXEs attached. (large-v3 is still selectable in the tray "Model" menu
+with the zips attached. (large-v3 is still selectable in the tray "Model" menu
 of the GPU build; it is not shipped as a separate file any more.)
 
 Usage (project venv):
   .venv\\Scripts\\python.exe build_releases.py                  # both
   .venv\\Scripts\\python.exe build_releases.py cpu              # builds whose name contains "cpu"
   .venv\\Scripts\\python.exe build_releases.py --distpath dist_staging
-        # build elsewhere while voicebutton-medium.exe is still running from dist\\
+        # build elsewhere while voicebutton.exe is still running from dist\\
 """
 import os
 import re
@@ -29,10 +35,10 @@ ROOT = Path(__file__).parent
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
 SRC = ROOT / "voicebutton.py"
 
-# name, MODEL_SIZE, ENGINE (code default before the ini), output file, spec variant
+# name, MODEL_SIZE, ENGINE (code default before the ini), output folder, spec variant
 BUILDS = [
-    ("cpu",    "medium",    "gigaam", "voicebutton-cpu.exe",    "cpu"),
-    ("medium", "medium",    "auto",   "voicebutton-medium.exe", "gpu"),
+    ("cpu",    "medium",    "gigaam", "voicebutton-cpu",    "cpu"),
+    ("medium", "medium",    "auto",   "voicebutton-medium", "gpu"),
 ]
 
 
@@ -59,16 +65,22 @@ def build(out_name: str, variant: str, dist: Path):
          "--distpath", str(dist), "--workpath", str(ROOT / "build" / f"pyi-{variant}")],
         cwd=str(ROOT), env=env,
     )
-    built, target = dist / "voicebutton.exe", dist / out_name
+    built, target = dist / "voicebutton", dist / out_name
     if target.exists():
         try:
-            target.unlink()
+            shutil.rmtree(target)
         except PermissionError:
             raise SystemExit(
-                f"{target} is running — close VoiceButton (tray → Exit) and rebuild, "
+                f"{target} is in use — close VoiceButton (tray → Exit) and rebuild, "
                 f"or build elsewhere with --distpath") from None
     shutil.move(str(built), str(target))
-    print(f"Done: {target}  ({target.stat().st_size / 1048576:.0f} MB)", flush=True)
+    size_mb = sum(f.stat().st_size for f in target.rglob("*") if f.is_file()) / 1048576
+    print(f"Done: {target}  ({size_mb:.0f} MB folder, run {target.name}\\voicebutton.exe)", flush=True)
+    zip_path = dist / f"{out_name}.zip"
+    if zip_path.exists():
+        zip_path.unlink()
+    shutil.make_archive(str(dist / out_name), "zip", root_dir=str(dist), base_dir=out_name)
+    print(f"Zip:  {zip_path}  ({zip_path.stat().st_size / 1048576:.0f} MB)", flush=True)
 
 
 def current(name: str) -> str:

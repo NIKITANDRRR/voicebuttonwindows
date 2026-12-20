@@ -39,10 +39,14 @@ HOTKEY = "f9"               # push-to-talk key (hold to record)
 CONTINUOUS_HOTKEY = "f10"   # continuous mode toggle (press once)
 HISTORY_KEY = "f8"          # paste from history (repeated presses go further back)
 HISTORY_SIZE = 10           # recent dictations kept in memory
+FILE_HOTKEY = "f11"         # record transcription to a file (transcribations\transc_*.tsc)
 SOUND_FEEDBACK = True       # master switch: any beep at all
 BEEP_START = True           # beep when recording starts   (local option)
 BEEP_STOP = True            # beep when recording stops    (local option)
 OVERLAY_ENABLED = True      # mic level bar overlay while recording
+PASTE_LOCALE = "auto"       # CF_LOCALE of the pasted text: auto = from LANGUAGE | off | ru | en | ...
+PASTE_FORMAT = "auto"       # auto = CF_HTML + text (language + zero letter-spacing) | text = plain text
+KEEP_OPEN_S = 0.0           # seconds to keep the mic stream open after a dictation (0 = close at once)
 
 # Initial prompt gives Whisper a hint to add punctuation in Russian.
 # Without it, Whisper often omits commas and periods in dictation.
@@ -118,8 +122,10 @@ CONFIG_FILE = Path(
 def _load_config_file():
     global MODEL_SIZE, DEVICE, COMPUTE_TYPE, BEAM_SIZE, LANGUAGE, MIC_DEVICE
     global ENGINE, GIGAAM_MODEL, TERM_FIXES
-    global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
+    global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, FILE_HOTKEY
+    global INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
     global SOUND_FEEDBACK, OVERLAY_ENABLED, BEEP_START, BEEP_STOP
+    global PASTE_LOCALE, PASTE_FORMAT, KEEP_OPEN_S
 
     import configparser
     parser = configparser.ConfigParser()
@@ -145,10 +151,15 @@ def _load_config_file():
 
     _mic = parser.get("audio", "mic", fallback="").strip()
     MIC_DEVICE = _mic if _mic else None
+    try:
+        KEEP_OPEN_S = max(0.0, parser.getfloat("audio", "keep_open", fallback=KEEP_OPEN_S))
+    except ValueError:
+        log.warning(f"Config [audio] keep_open is not a number in {CONFIG_FILE} — ignored")
 
     HOTKEY = parser.get("hotkeys", "ptt", fallback=HOTKEY).strip().lower()
     CONTINUOUS_HOTKEY = parser.get("hotkeys", "continuous", fallback=CONTINUOUS_HOTKEY).strip().lower()
     HISTORY_KEY = parser.get("hotkeys", "history", fallback=HISTORY_KEY).strip().lower()
+    FILE_HOTKEY = parser.get("hotkeys", "file", fallback=FILE_HOTKEY).strip().lower()
     HISTORY_SIZE = parser.getint("hotkeys", "history_size", fallback=HISTORY_SIZE)
 
     SOUND_FEEDBACK = parser.getboolean("feedback", "sound", fallback=SOUND_FEEDBACK)
@@ -156,6 +167,9 @@ def _load_config_file():
     BEEP_START = parser.getboolean("feedback", "beep_start", fallback=SOUND_FEEDBACK)
     BEEP_STOP = parser.getboolean("feedback", "beep_stop", fallback=SOUND_FEEDBACK)
     OVERLAY_ENABLED = parser.getboolean("feedback", "overlay", fallback=OVERLAY_ENABLED)
+
+    PASTE_LOCALE = parser.get("paste", "locale", fallback=PASTE_LOCALE).strip().lower()
+    PASTE_FORMAT = parser.get("paste", "format", fallback=PASTE_FORMAT).strip().lower()
 
     _prompt = parser.get("prompt", "initial_prompt", fallback="").strip()
     if _prompt:
@@ -474,6 +488,9 @@ def recommend_model():
 
 def _save_ini_setting(section, key, value):
     """Insert or replace a key in voicebutton.ini, preserving comments/format."""
+    # a value must stay on one line: a WDM-KS hands-free name carries CRLF and
+    # used to be written verbatim, corrupting the ini
+    value = " ".join(str(value).split())
     try:
         lines = CONFIG_FILE.read_text(encoding="utf-8").splitlines() if CONFIG_FILE.exists() else []
     except Exception:
@@ -504,6 +521,218 @@ def _save_ini_setting(section, key, value):
         out.append(f"{key} = {value}")
     CONFIG_FILE.write_text("\n".join(out).lstrip() + "\n", encoding="utf-8")
     log.info(f"Config saved: [{section}] {key} = {value} -> {CONFIG_FILE}")
+
+
+# ── Clipboard: CF_LOCALE + CF_HTML (Outlook / Word proofing language) ────
+# Office takes the proofing language of pasted text from the clipboard's
+# CF_LOCALE entry. pyperclip sets only CF_UNICODETEXT, so Windows reports no
+# locale and Outlook tags Russian dictation as English — every word gets a red
+# squiggle. CF_LOCALE = 0x0419 makes Outlook insert the text as Russian; the
+# optional HTML fragment also pins lang="" and letter-spacing 0 (corporate
+# templates sometimes carry "разрядка" in their styles).
+LCID_BY_LANG = {
+    "ru": 0x0419, "uk": 0x0422, "en": 0x0409, "de": 0x0407, "fr": 0x040C,
+    "es": 0x040A, "it": 0x0410, "pl": 0x0415, "kk": 0x043F, "tr": 0x041F,
+}
+LANG_TAG = {
+    "ru": "ru-RU", "uk": "uk-UA", "en": "en-US", "de": "de-DE", "fr": "fr-FR",
+    "es": "es-ES", "it": "it-IT", "pl": "pl-PL", "kk": "kk-KZ", "tr": "tr-TR",
+}
+
+
+def paste_lcid():
+    """LCID to tag pasted text with, or None to leave the clipboard as-is."""
+    val = (PASTE_LOCALE or "auto").strip().lower()
+    if val in ("", "off", "none", "0"):
+        return None
+    if val == "auto":
+        lang = (LANGUAGE or "").strip().lower()
+        return LCID_BY_LANG.get(lang)
+    if val.isdigit():
+        return int(val)
+    return LCID_BY_LANG.get(val)
+
+
+def _open_clipboard(u32):
+    for _ in range(10):
+        if u32.OpenClipboard(None):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def clipboard_set_text(text, lcid=None):
+    """Put text on the clipboard together with CF_LOCALE. False = failed."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    CF_UNICODETEXT, CF_LOCALE, GMEM_MOVEABLE = 13, 16, 0x0002
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.GlobalAlloc.restype = wintypes.HGLOBAL
+    k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    u32.SetClipboardData.restype = wintypes.HANDLE
+    u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+
+    payload = (text + "\x00").encode("utf-16-le")
+    h_text = k32.GlobalAlloc(GMEM_MOVEABLE, len(payload))
+    if not h_text:
+        return False
+    dst = k32.GlobalLock(h_text)
+    ctypes.memmove(dst, payload, len(payload))
+    k32.GlobalUnlock(h_text)
+
+    h_loc = None
+    if lcid:
+        h_loc = k32.GlobalAlloc(GMEM_MOVEABLE, ctypes.sizeof(wintypes.DWORD))
+        if h_loc:
+            dst = k32.GlobalLock(h_loc)
+            ctypes.cast(dst, ctypes.POINTER(wintypes.DWORD))[0] = lcid
+            k32.GlobalUnlock(h_loc)
+
+    if not _open_clipboard(u32):
+        return False
+    try:
+        u32.EmptyClipboard()
+        ok = bool(u32.SetClipboardData(CF_UNICODETEXT, h_text))
+        if h_loc:
+            u32.SetClipboardData(CF_LOCALE, h_loc)
+        return ok
+    finally:
+        u32.CloseClipboard()
+
+
+def clipboard_get_text():
+    """Text currently on the clipboard (CF_UNICODETEXT), or None if busy/empty."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    CF_UNICODETEXT = 13
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    u32.GetClipboardData.restype = wintypes.HANDLE
+    u32.GetClipboardData.argtypes = [wintypes.UINT]
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    if not _open_clipboard(u32):
+        return None
+    try:
+        h = u32.GetClipboardData(CF_UNICODETEXT)
+        if not h:
+            return None
+        ptr = k32.GlobalLock(wintypes.HGLOBAL(h))
+        if not ptr:
+            return None
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            k32.GlobalUnlock(wintypes.HGLOBAL(h))
+    finally:
+        u32.CloseClipboard()
+
+
+def _html_payload(text, lang_tag):
+    """CF_HTML document that carries ONLY the language and zero letter-spacing.
+
+    No font-family on purpose: Word/Outlook keeps the destination font but gets
+    an explicit language (no red squiggles) and letter-spacing 0.
+    """
+    import html as _html
+    nl = "\r\n"
+    esc = _html.escape(text).replace(nl, "<br>").replace("\n", "<br>")
+    frag = '<span lang="' + lang_tag + '" style="letter-spacing:0.0pt">' + esc + "</span>"
+    doc = ('<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">'
+           "</head><body><!--StartFragment-->" + frag + "<!--EndFragment--></body></html>")
+    head_tpl = ("Version:0.9" + nl + "StartHTML:{sh:010d}" + nl + "EndHTML:{eh:010d}" + nl
+                + "StartFragment:{sf:010d}" + nl + "EndFragment:{ef:010d}" + nl)
+    base = len(head_tpl.format(sh=0, eh=0, sf=0, ef=0).encode("utf-8"))
+    pre = doc.split("<!--StartFragment-->")[0]
+    upto_end = doc.split("<!--EndFragment-->")[0]
+    head = head_tpl.format(
+        sh=base,
+        eh=base + len(doc.encode("utf-8")),
+        sf=base + len(pre.encode("utf-8")) + len("<!--StartFragment-->"),
+        ef=base + len(upto_end.encode("utf-8")),
+    )
+    return (head + doc).encode("utf-8")
+
+
+def clipboard_set_rich(text, lcid=None, fmt="auto"):
+    """Text + CF_LOCALE + HTML fragment. False means: caller should fall back."""
+    if sys.platform != "win32" or (fmt or "auto") == "text" or not text:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    CF_UNICODETEXT, CF_LOCALE, GMEM_MOVEABLE = 13, 16, 0x0002
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.GlobalAlloc.restype = wintypes.HGLOBAL
+    k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    u32.SetClipboardData.restype = wintypes.HANDLE
+    u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    u32.RegisterClipboardFormatW.restype = wintypes.UINT
+    u32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+
+    def _alloc(payload):
+        if payload is None:
+            return None
+        h = k32.GlobalAlloc(GMEM_MOVEABLE, len(payload))
+        if not h:
+            return None
+        dst = k32.GlobalLock(h)
+        ctypes.memmove(dst, payload, len(payload))
+        k32.GlobalUnlock(h)
+        return h
+
+    lang = (LANGUAGE or "ru").strip().lower()
+    h_text = _alloc((text + "\x00").encode("utf-16-le"))
+    h_html = _alloc(_html_payload(text, LANG_TAG.get(lang, "ru-RU")))
+    h_loc = _alloc(lcid.to_bytes(4, "little")) if lcid else None
+
+    if not _open_clipboard(u32):
+        return False
+    try:
+        u32.EmptyClipboard()
+        ok = bool(h_text) and bool(u32.SetClipboardData(CF_UNICODETEXT, h_text))
+        if h_html:
+            cf_html = u32.RegisterClipboardFormatW("HTML Format")
+            u32.SetClipboardData(cf_html, h_html)
+        if h_loc:
+            u32.SetClipboardData(CF_LOCALE, h_loc)
+        return ok
+    finally:
+        u32.CloseClipboard()
+
+
+# ── Microphone names ─────────────────────────────────────
+def _mic_model(name):
+    """Vendor/model string inside the last (...) of a device name.
+
+    MME truncates names to 31 chars (no closing paren), WDM-KS hands-free
+    endpoints carry a driver path and CRLF inside the parens — both still map
+    to the same model string: "baseus bowie h1s".
+    """
+    ln = (name or "").lower()
+    p = ln.rfind("(")
+    return (ln[p + 1:].rstrip(")").strip()) if p >= 0 else ln.strip()
+
+
+def _pretty_mic_name(name):
+    """Single-line, human-readable name for the tray menu and the ini value."""
+    clean = " ".join((name or "").split())        # WDM-KS BT names contain CR/LF
+    if "bthhfenum" in clean.lower():
+        tail = clean.rsplit(";", 1)[-1].strip().strip("()").strip()
+        if tail:
+            return f"Hands-Free ({tail})"
+    return clean
 
 
 def resolve_mic(pref):
@@ -1108,6 +1337,68 @@ def run_selftest(wav_paths, engine_override=None, device_override=None):
     return 0 if report["ok"] else 1
 
 
+# ── File transcription (FILE_HOTKEY → transcribations\transc_*.tsc) ─────
+def tsc_file_name(now=None):
+    """transc_%time%_%date%.tsc → transc_231512_12122026.tsc (HHMMSS_DDMMYYYY)."""
+    return "transc_" + time.strftime("%H%M%S_%d%m%Y", now or time.localtime()) + ".tsc"
+
+
+def _flush_segment(f, seg, transcribe):
+    """Transcribe one segment and append the text to the .tsc file (silence skipped)."""
+    try:
+        if float(np.abs(seg).max()) < 0.005:
+            return
+        t0 = time.time()
+        text = (transcribe(seg) or "").strip()
+        log.info(f"[file] seg {seg.size / SAMPLE_RATE:.1f}s -> {time.time() - t0:.2f}s: {text[:100]!r}")
+        if text:
+            f.write(text + "\n")
+            f.flush()
+    except Exception:
+        log.exception("[file] could not write the segment")
+
+
+def file_recording_worker(path, stop_evt, get_audio, is_paused, transcribe,
+                          min_flush=1.2, max_seg=18.0, tail_s=0.45, sample_rate=SAMPLE_RATE):
+    """Write recognised text into the .tsc file until stop_evt is set.
+
+    get_audio() returns the next 16 kHz mono chunk and clears the buffer;
+    is_paused() True: chunks are dropped (pause), the file stays open;
+    a segment is flushed on a quiet tail (0.45 s) or at max_seg.
+    """
+    seg = np.zeros(0, dtype=np.float32)
+    f = open(path, "a", encoding="utf-8")
+    try:
+        while not stop_evt.is_set():
+            time.sleep(0.2)
+            chunk = get_audio()
+            if is_paused():
+                seg = np.zeros(0, dtype=np.float32)
+                continue
+            if chunk is not None and chunk.size:
+                seg = np.concatenate([seg, chunk]) if seg.size else chunk
+            dur = seg.size / sample_rate
+            if dur < min_flush:
+                continue
+            tail = seg[-int(tail_s * sample_rate):]
+            tail_rms = float(np.sqrt(np.mean(tail ** 2)))
+            seg_rms = float(np.sqrt(np.mean(seg ** 2)))
+            quiet = tail_rms < max(0.0035, 0.15 * seg_rms)
+            if dur >= max_seg or quiet:
+                _flush_segment(f, seg, transcribe)
+                seg = np.zeros(0, dtype=np.float32)
+        chunk = get_audio()
+        if chunk is not None and chunk.size and not is_paused():
+            seg = np.concatenate([seg, chunk]) if seg.size else chunk
+        if seg.size >= int(0.4 * sample_rate):
+            _flush_segment(f, seg, transcribe)
+    finally:
+        try:
+            f.close()
+        except Exception:
+            pass
+
+
 def acquire_single_instance_lock():
     """True if we are the only VoiceButton instance. False if one is already
     running (a second copy would double-hook hotkeys and paste every dictation
@@ -1217,13 +1508,16 @@ def main():
     stream_ref = {"stream": None}
 
     # ── State ───────────────────────────────────────────────
-    recording = {"active": False, "frames": [], "lock": threading.Lock()}
-    # mode: "idle" | "ptt" (push-to-talk, waiting for release) | "continuous"
+    recording = {"active": False, "frames": [], "lock": threading.Lock(),
+                 "first": threading.Event(), "gen": 0}
+    # mode: "idle" | "ptt" (push-to-talk, waiting for release) | "continuous" | "file"
     state = {"mode": "idle"}
     # Last N dictations: items (newest last), index = how far back HISTORY_KEY went
     history = {"items": [], "index": 0}
     # Mic level overlay: level fed by the audio callback, visible flag by start/stop
-    overlay = {"level": 0.0, "visible": False}
+    overlay = {"level": 0.0, "visible": False, "file": False, "paused": False}
+    # File transcription (FILE_HOTKEY → transcribations\transc_*.tsc)
+    file_rec = {"active": False, "paused": False, "path": None, "stop": None, "thread": None}
     icon_ref = {"icon": None}  # filled after icon creation
 
     # ── Tray icon ───────────────────────────────────────────
@@ -1251,6 +1545,7 @@ def main():
     def audio_callback(indata, frames, time_info, status):
         if recording["active"]:
             recording["frames"].append(indata.copy())
+            recording["first"].set()      # the start cue waits for this
             # feed the level bar (portaudio thread: only cheap math here)
             block = indata[:, 0]
             overlay["level"] = float(np.sqrt(np.mean(block ** 2)))
@@ -1291,11 +1586,37 @@ def main():
                 rates.append(r)
         return rates
 
+    # keep_open: hold the mic stream for KEEP_OPEN_S seconds after a dictation.
+    # A Bluetooth headset switches A2DP<->HFP on every open/close (music cuts,
+    # hiss, first samples 0.7-2.5 s late) — keeping the stream warm avoids that
+    # on repeated presses. 0 = close at once (upstream behaviour).
+    keep_open = {"token": 0}
+
+    def _cancel_idle_close():
+        keep_open["token"] += 1
+
+    def _schedule_idle_close():
+        if KEEP_OPEN_S <= 0:
+            close_stream()
+            return
+        keep_open["token"] += 1
+        token = keep_open["token"]
+
+        def _worker():
+            time.sleep(KEEP_OPEN_S)
+            if token != keep_open["token"]:
+                return          # a new recording started meanwhile
+            if not recording["active"]:
+                close_stream()
+
+        threading.Thread(target=_worker, daemon=True, name="vb-idle-close").start()
+
     def close_stream():
         """Release the mic between recordings. WDM-KS capture on this laptop is
         exclusive: holding the stream while idle blocked Bitrix/other apps from
         the headset. Opening on press and closing after stop keeps us good
         neighbours; WDM-KS reopen after a clean close works (tested cycles)."""
+        keep_open["token"] += 1       # cancels a pending keep_open timer
         s = stream_ref.get("stream")
         stream_ref["stream"] = None
         mic_state["ok"] = False
@@ -1318,6 +1639,8 @@ def main():
         the system default, then any other real input device. If nothing opens,
         the app stays alive with a tray hint. Never raises. True = working stream.
         """
+        _cancel_idle_close()          # we are about to record: do not close
+
         def _api_prio(idx):
             try:
                 name = sd.query_hostapis(sd.query_devices(idx)["hostapi"])["name"]
@@ -1344,6 +1667,17 @@ def main():
         if MIC_DEVICE and isinstance(MIC_DEVICE, str):
             pl = MIC_DEVICE.strip().lower()
             pref = [(i, n) for (i, n) in inputs if pl in n.lower()]
+            if not pref:
+                # The menu saves a single-line pretty name ("Hands-Free (Baseus
+                # Bowie H1s)") that no endpoint contains verbatim; match by the
+                # model string instead, so every endpoint of that mic — WDM-KS
+                # included — is still found.
+                pm = _mic_model(MIC_DEVICE)
+                if pm:
+                    for i, n in inputs:
+                        m = _mic_model(n)
+                        if m and (m == pm or m.startswith(pm) or pm.startswith(m)):
+                            pref.append((i, n))
             if not pref:
                 log.warning(f"Mic '{MIC_DEVICE}' not found — trying system default / other inputs")
         pref.sort(key=lambda t: (_api_prio(t[0]), t[0]))
@@ -1423,6 +1757,7 @@ def main():
 
         last_err = None
         for dev, name in cands:
+            disp = _pretty_mic_name(name)   # WDM-KS BT names carry CRLF + driver path
             # Already holding this very endpoint? A second handle on an exclusive
             # WDM-KS endpoint fails — that failure is us, not a dead mic.
             if cur_alive and ((dev is None and mic_state.get("is_default"))
@@ -1458,31 +1793,31 @@ def main():
                     mic_state["from_pref"] = False
                     try:
                         mic_state["dev"] = sd.default.device[0]
-                        mic_state["name"] = sd.query_devices(mic_state["dev"])["name"]
+                        mic_state["name"] = _pretty_mic_name(sd.query_devices(mic_state["dev"])["name"])
                     except Exception:
                         mic_state["dev"] = None
                         mic_state["name"] = "System default"
                 else:
                     mic_state["is_default"] = False
                     mic_state["dev"] = dev
-                    mic_state["name"] = name
+                    mic_state["name"] = disp
                     mic_state["from_pref"] = any(dev == p[0] for p in pref)
                 if mic_state["is_default"]:
                     log.info(f"Mic: system default input #{mic_state['dev']} ({mic_state['name']})")
                 elif not pref and any(dev == p[0] for p in dflt_pref):
-                    log.info(f"System default mic: {name} @ {rate} Hz")
+                    log.info(f"System default mic: {disp} @ {rate} Hz")
                     if rate != SAMPLE_RATE:
-                        log.info(f"Audio stream opened: {name} @ {rate} Hz (native, will resample)")
+                        log.info(f"Audio stream opened: {disp} @ {rate} Hz (native, will resample)")
                 else:
                     if not pref:
-                        log.warning(f"System default mic unavailable — using fallback: {name}")
+                        log.warning(f"System default mic unavailable — using fallback: {disp}")
                     if pref and not any(dev == p[0] for p in pref):
                         log.warning(f"Preferred mic '{MIC_DEVICE}' is busy/unavailable "
-                                    f"(probably held by another app) — using fallback: {name}")
+                                    f"(probably held by another app) — using fallback: {disp}")
                     if rate != SAMPLE_RATE:
-                        log.info(f"Audio stream opened: {name} @ {rate} Hz (native, will resample)")
+                        log.info(f"Audio stream opened: {disp} @ {rate} Hz (native, will resample)")
                     else:
-                        log.info(f"Audio stream opened: {name} @ {rate} Hz")
+                        log.info(f"Audio stream opened: {disp} @ {rate} Hz")
                 return True
 
         # Nothing opened. If we still HOLD a live stream, keep using it: an
@@ -1495,19 +1830,45 @@ def main():
         log.error(f"No working microphone found: {last_err}")
         set_tray(False, "No microphone found")
         return False
+    def _arm_start_cue():
+        """Beep "start" once the first audio block actually arrives.
+
+        A Bluetooth Hands-Free mic opens its stream instantly but delivers the
+        first samples 0.7-2.5 s later; an immediate beep sounds into the void
+        and the first word is lost. The cue thread also logs the delay.
+        """
+        recording["gen"] += 1
+        gen = recording["gen"]
+
+        def _cue():
+            t0 = time.time()
+            got = recording["first"].wait(3.0)
+            waited = time.time() - t0
+            if recording["gen"] != gen or not recording["active"]:
+                return          # stopped before audio arrived — no start beep
+            if not got:
+                log.warning("mic: no audio within 3 s after the key press (slow or silent device)")
+            elif waited > 0.25:
+                log.info(f"mic: audio started {waited:.2f} s after the key press (slow device start)")
+            play_beep(880, 0.10, "start")
+
+        threading.Thread(target=_cue, daemon=True, name="vb-start-cue").start()
+
     def start_recording():
-        recording["active"] = True
+        recording["first"].clear()
         recording["frames"] = []
+        recording["active"] = True
         overlay["visible"] = True
-        play_beep(880, 0.10, "start")
         set_tray(True, "Recording...")
         log.info("● Recording...")
+        _arm_start_cue()
 
     def stop_and_transcribe():
         recording["active"] = False
+        recording["gen"] += 1          # cancels a pending start cue
         overlay["visible"] = False
         play_beep(440, 0.15, "stop")
-        close_stream()  # release the mic immediately — other apps can use it
+        _schedule_idle_close()         # closes at once unless [audio] keep_open is set
         set_tray(False, "Transcribing...")
         log.info("Transcribing...")
 
@@ -1570,6 +1931,97 @@ def main():
             log.exception("Transcription failed — hotkeys kept alive")
             set_tray(False, "Error (see log)")
 
+    # ── File transcription (FILE_HOTKEY → transcribations\transc_*.tsc) ──
+    def _drain_audio():
+        """Take everything recorded since the last call as 16 kHz mono float32."""
+        with recording["lock"]:
+            frames = recording["frames"]
+            recording["frames"] = []
+        if not frames:
+            return np.zeros(0, dtype=np.float32)
+        audio = np.concatenate(frames, axis=0)
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        audio = audio.astype(np.float32).flatten()
+        rate = mic_state.get("rate", SAMPLE_RATE)
+        if rate != SAMPLE_RATE and audio.size:
+            audio = resample_to(audio, rate, SAMPLE_RATE)
+        return audio
+
+    def _file_app_dir():
+        if getattr(sys, "frozen", False):
+            return Path(sys.executable).resolve().parent
+        return Path(__file__).resolve().parent
+
+    def start_file_recording():
+        """Start writing the dictation into transcribations\\transc_*.tsc."""
+        if state["mode"] != "idle":
+            return False
+        if not ensure_stream():
+            return False
+        folder = _file_app_dir() / "transcribations"
+        try:
+            folder.mkdir(exist_ok=True)
+            path = folder / tsc_file_name()
+        except Exception:
+            log.exception("[file] cannot create the transcribations folder")
+            close_stream()
+            return False
+        stop_evt = threading.Event()
+        file_rec.update(active=True, paused=False, path=str(path), stop=stop_evt, thread=None)
+        recording["first"].clear()
+        with recording["lock"]:
+            recording["frames"] = []
+        recording["active"] = True
+        state["mode"] = "file"
+        overlay.update(visible=True, file=True, paused=False)
+        _arm_start_cue()
+        set_tray(True, "Recording to file...")
+        log.info(f"● Recording (file) from {mic_state['name']!r} -> {path}")
+        t = threading.Thread(target=file_recording_worker, daemon=True, name="vb-file",
+                             args=(str(path), stop_evt, _drain_audio,
+                                   lambda: bool(file_rec["paused"]),
+                                   lambda seg: engine.transcribe(seg)))
+        file_rec["thread"] = t
+        t.start()
+        return True
+
+    def stop_file_recording(reason="stop"):
+        """Finish the .tsc file: flush the tail, close the mic, back to idle."""
+        if state["mode"] != "file":
+            return
+        path = file_rec.get("path")
+        stop_evt, t = file_rec.get("stop"), file_rec.get("thread")
+        if stop_evt is not None:
+            stop_evt.set()
+        if t is not None:
+            t.join(timeout=30)
+        recording["active"] = False
+        recording["gen"] += 1
+        _schedule_idle_close()
+        file_rec.update(active=False, paused=False, thread=None, stop=None)
+        state["mode"] = "idle"
+        overlay.update(visible=False, file=False, paused=False)
+        play_beep(440, 0.15, "stop")
+        set_tray(False, "Ready")
+        log.info(f"[file] recording stopped ({reason}), file closed: {path}")
+
+    def toggle_file_pause():
+        if state["mode"] != "file":
+            return
+        file_rec["paused"] = not file_rec["paused"]
+        overlay["paused"] = bool(file_rec["paused"])
+        log.info("[file] paused" if file_rec["paused"] else "[file] resumed")
+
+    def on_file_hotkey(event=None):
+        try:
+            if state["mode"] == "file":
+                stop_file_recording("hotkey")
+            elif state["mode"] == "idle":
+                start_file_recording()
+        except Exception:
+            log.exception("on_file_hotkey failed — hotkeys kept alive")
+
     def _foreground_info():
         """pid / exe / title of the window the paste will land in (diagnostics)."""
         try:
@@ -1614,8 +2066,35 @@ def main():
         except Exception as e:
             log.warning(f"Clipboard read failed (non-text data?) — will not restore: {e}")
 
-        pyperclip.copy(text)
-        time.sleep(0.08)
+        lcid = paste_lcid()
+        copied = False
+        how = "none"
+        try:
+            if (PASTE_FORMAT or "auto") != "text":
+                copied = clipboard_set_rich(text, lcid, PASTE_FORMAT)
+                if copied:
+                    how = "html+text"
+            if not copied:
+                copied = bool(lcid) and clipboard_set_text(text, lcid)
+                if copied:
+                    how = "text+locale"
+            if not copied:
+                pyperclip.copy(text)
+                copied = True
+                how = "pyperclip"
+                if lcid:
+                    log.warning("clipboard locale not set — Word/Outlook may spell-check the text as English")
+        except Exception as e:
+            log.error(f"clipboard copy failed: {e}")
+        got = clipboard_get_text() if copied else None
+        if got is None or got.strip() != text.strip():
+            log.error(f"paste aborted: clipboard is locked or holds foreign text "
+                      f"(got {0 if got is None else len(got)} chars, want {len(text)})")
+            play_beep(220, 0.25)
+            set_tray(False, "Clipboard busy")
+            return
+        log.info(f"paste: via {how} (format={PASTE_FORMAT}), {len(text)} chars, lcid={lcid}")
+        time.sleep(0.05)
 
         def _send_and_restore():
             try:
@@ -1700,26 +2179,82 @@ def main():
     # red on clipping. Fed by audio_callback via overlay["level"].
     def overlay_loop():
         import tkinter as tk
+        BAR_W, BAR_H = 160, 12
+        BTN_W, BTN_H = 34, 22
+        GAP, PAD = 4, 4
+        FILE_W = PAD + BTN_W + GAP + BTN_W + GAP + BAR_W + PAD     # 240
+        BAR_X = PAD + BTN_W + GAP + BTN_W + GAP                    # 80
+        BAR_Y = (BTN_H - BAR_H) // 2                               # 5
+        cy = BTN_H // 2
+        x_pp = PAD
+        x_stop = PAD + BTN_W + GAP
 
-        W, H = 160, 12
         root = tk.Tk()
         root.overrideredirect(True)  # no title bar/border
         root.attributes("-topmost", True)
-        canvas = tk.Canvas(root, width=W, height=H, bg="#1c1c1c", highlightthickness=0)
+        canvas = tk.Canvas(root, width=BAR_W, height=BAR_H, bg="#1c1c1c", highlightthickness=0)
         canvas.pack()
-        bar = canvas.create_rectangle(0, 0, 0, H, fill="#39d353", width=0)
 
-        root.update_idletasks()
+        bar = canvas.create_rectangle(0, 0, 0, BAR_H, fill="#39d353", width=0)
+
+        # file mode: button 1 = ▶ (resume) / ‖ (pause), button 2 = ■ (finish)
+        pp_bg = canvas.create_rectangle(x_pp, 0, x_pp + BTN_W, BTN_H, fill="#2d333b", width=0, state="hidden")
+        play = canvas.create_polygon(x_pp + 6, cy - 5, x_pp + 6, cy + 5, x_pp + 15, cy,
+                                     fill="#6e7681", width=0, state="hidden")
+        pb1 = canvas.create_rectangle(x_pp + 21, cy - 5, x_pp + 24, cy + 5,
+                                      fill="#6e7681", width=0, state="hidden")
+        pb2 = canvas.create_rectangle(x_pp + 27, cy - 5, x_pp + 30, cy + 5,
+                                      fill="#6e7681", width=0, state="hidden")
+        stop_bg = canvas.create_rectangle(x_stop, 0, x_stop + BTN_W, BTN_H,
+                                          fill="#3a1d1d", width=0, state="hidden")
+        stop_sq = canvas.create_rectangle(x_stop + BTN_W // 2 - 5, cy - 5,
+                                          x_stop + BTN_W // 2 + 5, cy + 5,
+                                          fill="#f85149", width=0, state="hidden")
+        btns = (pp_bg, play, pb1, pb2, stop_bg, stop_sq)
+
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        root.geometry(f"{W}x{H}+{sw - W - 24}+{sh - H - 96}")
-
+        ui = {"file": False}
         shown = {"v": False}
+
+        def apply_mode(is_file):
+            ui["file"] = is_file
+            if is_file:
+                canvas.config(width=FILE_W, height=BTN_H)
+                root.geometry(f"{FILE_W}x{BTN_H}+{sw - FILE_W - 24}+{sh - BTN_H - 96}")
+                for it in btns:
+                    canvas.itemconfigure(it, state="normal")
+                canvas.coords(bar, BAR_X, BAR_Y, BAR_X, BAR_Y + BAR_H)
+            else:
+                canvas.config(width=BAR_W, height=BAR_H)
+                root.geometry(f"{BAR_W}x{BAR_H}+{sw - BAR_W - 24}+{sh - BAR_H - 96}")
+                for it in btns:
+                    canvas.itemconfigure(it, state="hidden")
+                canvas.coords(bar, 0, 0, 0, BAR_H)
+
+        def on_click(ev):
+            if not ui["file"] or not overlay.get("file"):
+                return
+            if x_pp <= ev.x <= x_pp + BTN_W:
+                toggle_file_pause()
+            elif x_stop <= ev.x <= x_stop + BTN_W:
+                stop_file_recording("Stop button")
+
+        canvas.bind("<Button-1>", on_click)
 
         def tick():
             # speech rms ~0.05-0.15 -> scale x8 so normal voice fills the bar
             lvl = min(1.0, overlay["level"] * 8.0)
-            w = int(W * lvl)
-            canvas.coords(bar, 0, 0, w, H)
+            want = bool(overlay.get("file"))
+            if want != ui["file"]:
+                apply_mode(want)
+            if ui["file"]:
+                canvas.coords(bar, BAR_X, BAR_Y, BAR_X + int(BAR_W * lvl), BAR_Y + BAR_H)
+                paused = bool(overlay.get("paused"))
+                canvas.itemconfigure(play, fill="#6e7681" if paused else "#ffffff")
+                for it in (pb1, pb2):
+                    canvas.itemconfigure(it, fill="#ffffff" if paused else "#6e7681")
+            else:
+                canvas.coords(bar, 0, 0, int(BAR_W * lvl), BAR_H)
             canvas.itemconfigure(bar, fill="#f85149" if lvl >= 0.98 else "#39d353")
             if overlay["visible"] and not shown["v"]:
                 root.deiconify()
@@ -1730,6 +2265,7 @@ def main():
                 shown["v"] = False
             root.after(50, tick)
 
+        apply_mode(False)
         root.withdraw()
         tick()
         root.mainloop()
@@ -1765,9 +2301,10 @@ def main():
     keyboard.on_release_key(HOTKEY, _safe_hotkey("ptt-release", on_release), suppress=False)
     keyboard.on_press_key(CONTINUOUS_HOTKEY, _safe_hotkey("continuous", on_continuous), suppress=False)
     keyboard.on_press_key(HISTORY_KEY, _safe_hotkey("history", on_history), suppress=False)
+    keyboard.on_press_key(FILE_HOTKEY, _safe_hotkey("file", on_file_hotkey), suppress=False)
 
     log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
-             f"{HISTORY_KEY.upper()} pastes history.")
+             f"{HISTORY_KEY.upper()} pastes history, {FILE_HOTKEY.upper()} records to a .tsc file.")
 
     # ── Tray menu ───────────────────────────────────────────
     # Find model cache path for info display
@@ -1775,6 +2312,11 @@ def main():
 
     def on_exit(icon, item):
         log.info("Exiting...")
+        try:
+            if state["mode"] == "file":
+                stop_file_recording("exit")
+        except Exception:
+            log.exception("Could not finish the file recording on exit")
         try:
             s = stream_ref["stream"]
             if s is not None:
@@ -1916,13 +2458,6 @@ def main():
             ln = name.strip().lower()
             return ln.startswith("линия") or ln.startswith("line ")
 
-        def _model(name):
-            # text inside the LAST (...) — the vendor/model id; truncated MME
-            # names have no closing paren, so take the tail after the last "("
-            ln = name.lower()
-            p = ln.rfind("(")
-            return (ln[p + 1:].rstrip(")").strip()) if p >= 0 else ln.strip()
-
         def _prio(i):
             try:
                 n = sd.query_hostapis(sd.query_devices(i)["hostapi"])["name"]
@@ -1942,7 +2477,7 @@ def main():
                 continue
             if any(b in d["name"].lower() for b in _junk) or _is_line(d["name"]):
                 continue
-            infos.append([i, d["name"], _model(d["name"])])
+            infos.append([i, d["name"], _mic_model(d["name"])])
 
         # canonical model = the longest model string this one is a prefix of
         # (merges truncated MME names: "jabra evolv" -> "jabra evolve 20 ms")
@@ -1961,7 +2496,10 @@ def main():
         reps = []
         for lst in groups.values():
             lst.sort(key=lambda t: (_prio(t[0]), t[0]))
-            reps.append(lst[0][1])  # best endpoint's name (display + save value)
+            # best endpoint's name, cleaned: the WDM-KS hands-free name carries a
+            # driver path and CRLF — saving that to the ini broke the file and
+            # the menu showed "@System32\drivers\bthhfenum.sy"
+            reps.append(_pretty_mic_name(lst[0][1]))
         reps.sort(key=str.lower)
 
         items = [pystray.MenuItem(f"Current: {mic_state['name']}", None, enabled=False)]
@@ -1996,6 +2534,7 @@ def main():
             pystray.MenuItem("VoiceButton", None, enabled=False),
             pystray.MenuItem(f"{HOTKEY.upper()} hold = talk, {CONTINUOUS_HOTKEY.upper()} = continuous", None, enabled=False),
             pystray.MenuItem(f"{HISTORY_KEY.upper()} = paste from history ({HISTORY_SIZE} last)", None, enabled=False),
+            pystray.MenuItem(f"{FILE_HOTKEY.upper()} = record transcription to a file (transcribations)", None, enabled=False),
             pystray.Menu.SEPARATOR,
         ]
         if history["items"]:
