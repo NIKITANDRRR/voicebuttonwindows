@@ -24,10 +24,13 @@
                          ; the named one up again when it returns.
 # keep_open = 0          ; seconds to keep the mic stream open after a dictation
                          ; (0 = close at once). A Bluetooth headset switches
-                         ; A2DP<->HFP on every open/close (music cut, hiss, the
-                         ; first samples 0.7-2.5 s late); 20 keeps it in call
-                         ; mode between presses. While open the mic is held
-                         ; (exclusive WDM-KS endpoints block other apps).
+                         ; A2DP<->HFP on every open/close (music cut, hiss, a
+                         ; cold hands-free start takes 2-3 s while the SCO link
+                         ; comes up). 120 keeps it in call mode between presses:
+                         ; every dictation then starts at once. While open the
+                         ; mic is held (exclusive WDM-KS endpoints block other
+                         ; apps) and the headset stays in call mode (its A2DP
+                         ; music is muted).
 
 [hotkeys]
                          ; also editable in the tray: Hotkeys… (any key or a combo like ctrl+shift+f9)

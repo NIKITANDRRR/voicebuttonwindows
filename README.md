@@ -40,6 +40,7 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 - **Fast on any machine** — runs the [GigaAM-v4](https://github.com/salute-developers/GigaAM) model on the processor: Russian and English with built-in punctuation, Whisper-medium accuracy at a fraction of the wait (see [our tests](#our-tests))
 - **CPU only** — no NVIDIA driver, no CUDA, no GPU build to choose: one bundle for every Windows x64 PC
 - **Works with every microphone** — the system default input out of the box; endpoints are ranked per host API (WDM-KS → WASAPI → DirectSound → MME), the native rate is used when a device refuses 16 kHz, the mic is released between dictations, so an idle VoiceButton never blocks other apps, hot-plug handled
+- **Beeps on Bluetooth headsets too** — while a hands-free mic is recording the headset mutes its A2DP (music) output; VoiceButton plays its 880/440 Hz beeps into the headset's own hands-free render pin (opened after the capture stream and verified to be flowing), so the beep is heard in call mode as well
 - **Paste that lands** — transcription and Ctrl+V run off the keyboard-hook thread, so the text reaches the target window even while the model is busy
 - **Russian punctuation** — the engine adds commas, periods, and question marks; domain terms (Метраникс, ТФВС, САКВ…) are kept in canonical spelling
 - **System tray app** — no console window; green/red mic icon shows status; microphone, beeps and history live in the tray
@@ -107,7 +108,7 @@ and uncomment what you need — the ini wins over code defaults.
 | `CONTINUOUS_HOTKEY` | `"f10"` | Continuous mode toggle |
 | `HISTORY_KEY` | `"f8"` | Paste from history (repeated presses go further back) |
 | `FILE_HOTKEY` | `"f11"` | Record a long dictation into `transcribations\transc_*.tsc` (press again to stop) |
-| `KEEP_OPEN_S` | `0.0` | Seconds to keep the mic stream open after a dictation (0 = close at once; 20 helps Bluetooth headsets — no A2DP↔HFP switching, no hiss) |
+| `KEEP_OPEN_S` | `0.0` | Seconds to keep the mic stream open after a dictation (0 = close at once). For a Bluetooth hands-free headset set **120**: a cold start takes 2–3 s while the SCO link comes up, so after the timeout every press would wait again; while the stream is open the headset stays in call mode (its A2DP music is muted) and the mic is held |
 | `PASTE_LOCALE` | `"auto"` | CF_LOCALE of the pasted text: `auto` = from `LANGUAGE`, `off`, or a language code / numeric LCID |
 | `PASTE_FORMAT` | `"auto"` | `auto` = CF_HTML + text (Word/Outlook proofing language, zero letter-spacing), `text` = plain text |
 | `SOUND_FEEDBACK` | `true` | Master switch for beeps; `beep_start` / `beep_stop` switch them separately |
@@ -211,6 +212,9 @@ dist\voicebutton.exe --selftest   # exit code 0 + %TEMP%\voicebutton-selftest.js
 
 ```
 F9 held → the best available mic endpoint is opened (any host API; native rate if 16 kHz is refused)
+          → start beep (880 Hz) as soon as audio really flows; with a Bluetooth hands-free mic the
+            beep goes into the headset's hands-free output after its SCO link is up (cold start 2-3 s,
+            instant while keep_open holds the stream)
 F9 released → mic released; a worker thread transcribes
             (Silero VAD gate → GigaAM → punctuation at pauses → domain-term repair)
             → text copied to clipboard (CF_LOCALE + CF_HTML: Word/Outlook keep the language)
@@ -220,19 +224,17 @@ F9 released → mic released; a worker thread transcribes
 
 ## Where are models stored?
 
-On first launch, VoiceButton downloads its recognition model: GigaAM-v4 (~255 MB).
-Models are cached for subsequent runs.
+On first launch, VoiceButton downloads its recognition model: GigaAM-v4 (~255 MB)
+and caches it for subsequent runs. The model files are looked up in this order:
 
-**Default cache location (Windows):**
-```
-C:\Users\<your-user>\.cache\voicebutton\
-```
+1. `[model] cache_dir` from `voicebutton.ini` — the folder itself (`config.json` +
+   `v4_rnnt_*.onnx` directly in it) or its `<model-name>` subfolder. A relative path
+   is resolved against the ini/exe folder, so `cache_dir = model` makes the whole
+   folder self-contained (exe + ini + `model\` — 7 files, no internet needed);
+2. `C:\Users\<your-user>\.cache\voicebutton\gigaam-v4-e2e-rnnt\`;
+3. the HuggingFace hub cache: `C:\Users\<your-user>\.cache\huggingface\hub\models--istupakov--gigaam-v4-onnx\snapshots\<hash>\`.
 
-You can change this by setting `MODEL_CACHE_DIR` at the top of `voicebutton.py`
-(or `cache_dir` in `voicebutton.ini`).
-
-To free disk space, simply delete the `gigaam-v4-e2e-rnnt` folder — the model will
-re-download on next run.
+To free disk space, delete the model folder — it will be downloaded again on the next run.
 
 ## Setup guide
 

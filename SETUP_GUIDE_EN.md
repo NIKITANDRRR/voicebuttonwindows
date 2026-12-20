@@ -89,6 +89,10 @@ Recording goes to the wrong microphone. Check that the mic is connected and sele
 
 Any microphone works: the app takes the system default input, finds a working way to open the device by itself (some built-in microphones deliver sound through one host API only), and releases the microphone between dictations so that other programs are not blocked. With several microphones, pick one in the tray: **Microphone**.
 
+### Bluetooth headset: a 2–3 s pause before the start, and the beeps
+
+A Bluetooth headset lives in the A2DP (music) profile, and its microphone works only in the hands-free (HFP) profile. Moving to it (SCO link) takes 2–3 s the first time — that is the pause before the start beep. While the stream is kept open (`[audio] keep_open` in `voicebutton.ini`; set **120** for a headset) every next dictation starts at once. While the stream is open the headset stays in call mode — its A2DP music is muted and the microphone is held by the app. Beeps are played into the headset's hands-free output while it records: that is the only output a headset plays in call mode.
+
 ### Windows or antivirus blocks the file
 
 See step 2.
