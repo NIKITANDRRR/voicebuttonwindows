@@ -1,37 +1,54 @@
-# VoiceButton — per-machine config (optional).
-# Copy to voicebutton.ini next to voicebutton.py (or next to the exe)
-# and uncomment what you want to override. Missing keys = code defaults
-# (medium model, auto GPU detect, Russian, F9/F10, system default mic).
-# voicebutton.ini itself is gitignored — each machine keeps its own.
+; VoiceButton — настройки. Файл читается рядом с exe; всё то же можно менять из трея.
 
 [model]
-# size = medium          ; tiny / base / small / medium / large-v2 / large-v3
-# device = auto          ; auto (detect GPU) / cuda / cpu
-# compute = auto         ; auto (int8_float16 on GPU, int8 on CPU) / float16 / int8 ...
-# beam = 5               ; 1 = fastest, 5 = most accurate
-# language = ru          ; ru / auto
-# cache_dir =            ; empty = HuggingFace default
+; auto    = выбрать по железу: NVIDIA + модель faster-whisper → CUDA;
+;           иначе GPU с Vulkan + ggml-модель → whisper.cpp/Vulkan; иначе CPU.
+; cuda    = только faster-whisper (NVIDIA CUDA)
+; vulkan  = только whisper.cpp (AMD/Intel/NVIDIA через Vulkan, либо CPU)
+; fw      = только faster-whisper (CUDA, если есть, иначе CPU)
+engine = auto
+; faster-whisper: папка models\faster-whisper-<size> (используется движком cuda/fw)
+size = auto
+; whisper.cpp: конкретный .bin из models\ (пусто = выбрать по железу)
+file =
+; порт локального whisper-server (только loopback)
+port = 8179
+; faster-whisper: auto | cuda | cpu
+device = auto
+compute = auto
+; 0 = авто (до 8 физических ядер)
+threads = 0
+beam = 5
+language = ru
 
 [audio]
-# mic =                  ; empty = system default input (works on any PC);
-                         ; or substring of the device name, e.g. mic = Jabra
-                         ; (selectable from the tray "Microphone" menu too).
-                         ; If the named mic is ever missing (unplugged USB /
-                         ; disconnected Bluetooth), the app automatically
-                         ; falls back to the system default input and picks
-                         ; the named one up again when it returns.
+; подстрока имени микрофона; пусто = системный по умолчанию
+mic =
+; auto = сначала эксклюзивный WASAPI/WDM-KS (обход блокировки общей записи), потом обычный режим
+; shared = только обычный, exclusive = только эксклюзивный
+mode = auto
+; сколько секунд держать поток открытым после отпускания клавиши (0 = закрывать сразу).
+; Для Bluetooth-гарнитуры (Hands-Free) 15–30 убирает переключение профиля и потерю
+; начала фразы на каждое нажатие; минус — гарнитура всё это время в режиме «звонка».
+keep_open = 0
 
 [hotkeys]
-# ptt = f9               ; hold to record
-# continuous = f10       ; press once to toggle continuous recording
-# history = f8           ; paste from history (each press goes one step back)
-# history_size = 10      ; number of recent dictations kept
-
-[prompt]
-# Punctuation sample + terms are combined into Whisper's initial prompt (~224 tokens).
-# initial_prompt = Привет, как дела? Это пример текста с запятыми, точками и вопросительными знаками.
-# terms = Метраникс, Метран, ПГ Метран, КМ, ЧЗ, ТФВС, САКВ, ФИО, артикул
+ptt = f9
+continuous = f10
+history = f8
+history_size = 10
 
 [feedback]
-# sound = true           ; beep on record start (880) / stop (440)
-# overlay = true         ; mic level bar bottom-right while recording
+sound = true
+overlay = true
+
+; язык, которым помечается вставленный текст (CF_LOCALE).
+; auto = взять из [model] language; off = не ставить (тогда Outlook/Word могут
+; пометить русский текст как английский и подчеркнуть всё красным)
+[paste]
+locale = auto
+
+[prompt]
+; образец пунктуации + термины, которые распознаватель коверкает
+initial_prompt = Привет, как дела? Это пример текста с запятыми, точками и вопросительными знаками.
+terms = Метраникс, Метран, ПГ Метран, КМ, ЧЗ, ТФВС, САКВ, САК, ФИО, артикул

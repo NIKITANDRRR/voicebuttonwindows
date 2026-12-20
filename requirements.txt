@@ -1,12 +1,12 @@
-faster-whisper
-numpy
-sounddevice
-keyboard
-pyautogui
-pyperclip
-pystray
-Pillow
-# CUDA 12 runtime DLLs for the PyInstaller bundle (spec pulls them from
-# .venv/Lib/site-packages/nvidia/*/bin). Not imported by the app itself.
-nvidia-cublas-cu12==12.4.5.8
-nvidia-cuda-runtime-cu12==12.4.127
+# VoiceButton runtime dependencies (Python 3.12)
+faster-whisper==1.2.1
+ctranslate2==4.9.1
+numpy>=2.0
+sounddevice>=0.5.6
+keyboard>=0.13.5
+pyperclip>=1.9
+pystray>=0.19.5
+Pillow>=11
+pyautogui>=0.9.54
+# PyInstaller 6.x for building the exe
+pyinstaller>=6.11

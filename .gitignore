@@ -8,3 +8,9 @@ __pycache__/
 
 voicebutton.ini
 bench_real_*.wav
+
+_internal/
+verification/
+probe-result.txt
+transcribations/
+*.wav
