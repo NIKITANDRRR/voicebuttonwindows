@@ -23,6 +23,11 @@
   (если его не было — создаётся с пояснением); «Перезапустить» применяет правки, сделанные руками.
 - **Уведомление о готовности.** Когда расшифровка встречи или онлайн-встречи закончена,
   в трее всплывает уведомление.
+- **Язык интерфейса и русское меню.** Меню целиком на русском; в трее пункт «Язык» —
+  русский или English, переключается на лету (без перезапуска, выбор сохраняется в ini
+  `[ui] language`). По умолчанию — по языку Windows. Переведены меню, подсказки, уведомления,
+  окна «О программе», «Справка», «Распознать файл», окна первой загрузки и диалоги ошибок;
+  в диалоге встречи «Они / Я» становятся «They / Me».
 
 Остальное — как в beta 2 (см. ниже).
 
@@ -64,7 +69,7 @@ Exit) и запустите этот exe; вернуться — запусти�
 
 ## Что проверено
 
-18/18 юнит-тестов. Запись онлайн-встречи прогнана живьём в приложении на этом ПК: старт по
+21/21 юнит-тестов. Запись онлайн-встречи прогнана живьём в приложении на этом ПК: старт по
 клавише, две дорожки (захват системного звука + микрофон в общем режиме), пауза в записи,
 остановка через 25 с — расшифровка за 7 с, дорожки разошлись на 0,07 с
 (`docs/probes/2026-12-21-f2-two-tracks.md`). Сам exe проверен: `verify_bundle` (включая
@@ -101,6 +106,11 @@ Exit) и запустите этот exe; вернуться — запусти�
 - **Open settings, Restart.** voicebutton.ini opens in your editor (created with a short header if
   absent); «Restart» applies edits made by hand.
 - **Ready notification.** A tray balloon when a meeting / online-meeting transcript is finished.
+- **Interface language and a fully Russian menu.** The menu is now fully Russian; a tray «Language»
+  item switches between Russian and English live (no restart; the choice is saved to ini
+  `[ui] language`). The default follows the Windows language. Menus, tooltips, balloons, the About,
+  Help and Transcribe-file windows, the first-run download/loading windows and the error dialogs are
+  all translated; the «Они / Я» meeting dialogue becomes «They / Me» in English.
 
 The rest is as in beta 2 (see below).
 
@@ -140,7 +150,7 @@ locally: close the stable app (tray → Exit) and run this exe; to go back, run 
 
 ## Verified
 
-18/18 unit tests. Online-meeting recording was run live in the app on this PC: start by hotkey, two
+21/21 unit tests. Online-meeting recording was run live in the app on this PC: start by hotkey, two
 tracks (system sound + mic in shared mode), a pause inside, stop after 25 s — transcript in 7 s,
 the tracks aligned within 0.07 s (`docs/probes/2026-12-21-f2-two-tracks.md`). The exe itself is
 checked: `verify_bundle` (including the system-sound capture extension; no CUDA DLLs in the CPU

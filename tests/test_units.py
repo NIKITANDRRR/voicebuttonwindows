@@ -175,6 +175,44 @@ def test_help_blocks_markup():
     assert vb._help_blocks("") == [("", "")]
 
 
+def test_ui_translation_ru_and_en():
+    saved = (vb._UI, vb.UI_LANGUAGE)
+    try:
+        vb._UI = "ru"
+        assert vb.T("Справка") == "Справка"
+        assert vb.T("Готов") == "Готов"
+        vb._UI = "en"
+        assert vb.T("Справка") == "Help"
+        assert vb.T("Готов") == "Ready"
+        assert vb.T("Нет такого ключа") == "Нет такого ключа"  # falls through to the source
+    finally:
+        vb._UI, vb.UI_LANGUAGE = saved
+
+
+def test_resolve_ui_language_explicit_wins():
+    saved = vb.UI_LANGUAGE
+    try:
+        vb.UI_LANGUAGE = "en"
+        assert vb.resolve_ui_language() == "en"
+        vb.UI_LANGUAGE = "ru"
+        assert vb.resolve_ui_language() == "ru"
+    finally:
+        vb.UI_LANGUAGE = saved
+
+
+def test_ui_translation_templates_format():
+    saved = vb._UI
+    try:
+        vb._UI = "en"
+        assert vb.T("{K} — вставить из истории (последние {N})").format(K="F8", N=10) == \
+            "F8 = paste from history (10 last)"
+        vb._UI = "ru"
+        assert vb.T("{K} — вставить из истории (последние {N})").format(K="F8", N=10) == \
+            "F8 — вставить из истории (последние 10)"
+    finally:
+        vb._UI = saved
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

@@ -48,6 +48,11 @@
 # beep_stop = true       ; beep when recording stops (440 Hz) — defaults to `sound`
 # overlay = true         ; mic level bar bottom-right while recording
 
+[ui]
+# language = auto        ; interface language: auto (follows the Windows
+                         ; display language) / ru / en. Switchable live from
+                         ; the tray menu "Language" (saved to the ini).
+
 [log]
 # texts = false          ; false (default): dictation texts are NOT written to the
                          ; log (privacy; send the log anywhere without your words).

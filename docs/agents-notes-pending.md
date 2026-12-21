@@ -5,9 +5,10 @@ it needs an approval that chat sessions cannot give (the prompts time out), so c
 there go here first. Applied over `../AGENTS.md` on 16.12.2026 twice (the evening run included the
 release procedure, the v1.6.0 history and the owner's decisions of that day); the two files are in
 sync — keep them so. On 21.12.2026 `AGENTS.md` was edited directly (F2 + tray basics, the beta 3 build facts, the Help
-window) and this mirror was refreshed the same day with ONE pending change: in the Releases history
-`checked by unit tests (17/17)` -> `(18/18)` (the Help-window test came after that sentence was
-written). Apply it from a session where the prompt is visible ("обнови AGENTS.md").
+window) and this mirror refreshed the same day. This copy adds the 21.12 RU/EN interface work:
+a `UI_LANGUAGE` row in the config table, a «RU/EN interface + fully Russian menu» decision bullet,
+and in the Releases history `109 147 424 B` -> `109 161 912 B` and `(17/17)` -> `(21/21)`.
+Apply it from a session where the prompt is visible ("обнови AGENTS.md").
 To propose a change: edit the text below, say so here, apply it from a session
 where the prompt is visible ("обнови AGENTS.md"). Everything below the line is the text of `AGENTS.md`.
 
@@ -66,6 +67,13 @@ Long-form (branch `features/longform`): F1 file transcription (tray «Распо
 - **Heavy features live on the branch `features/longform`** — file transcription (F1), online-meeting capture (F2), in-person meeting recording (F3). `main` is the working product: never merge the branch without the owner's word, build releases from `main` only
 - **VAD model** — `silero_vad_v6.onnx` must be included in PyInstaller datas (spec file); used by Whisper's vad_filter AND by GigaAM's speech_spans()
 - **Online-meeting capture (F2) + tray basics (21.12.2026)** — F2: tray «Записать онлайн-встречу» records system sound (WASAPI loopback via `pyaudiowpatch`, imported lazily) and the own mic (WASAPI SHARED, so the meeting app keeps its microphone) as two tracks `online-…-system.wav` / `-mic.wav`, then `interleave_tracks()` + `format_dialogue()` write a timecoded «Они / Я» dialogue into `Documents\VoiceButton\Meetings`. Each track is written by a PortAudio callback and padded to wall time (`_writer`, threshold `rate//4`): the loopback stops delivering when nothing renders and comes back stepped by the pause length — the pad restores the timeline (measured 21.12: fixed ~52 ms latency does not pad; render-resume steps ~2.6 s do). The first F2 start is the first time sounddevice's and pyaudiowpatch's PortAudios run in one process — proven by probe, by a live run of the real `main()` (tracks aligned within 0.07 s across a real idle gap) and in the frozen exe (`--selftest --loopback`, beta 3). Tray basics added the same day: «О программе» (shows `APP_VERSION` — the version used to live only in the log), «Справка» (the help window: module-level `show_text_window()` with `## header` / `• bullet` markup, the text built from the LIVE config by `_help_text()` — hotkeys, features, folders, troubleshooting, ini sections; `[hotkeys] help` is optional), «Открыть папку с расшифровками», «Открыть настройки (voicebutton.ini)», «Перезапустить», «Запускать с Windows» (HKCU `…\Run`, no admin; `launch_command()` / `autostart_enabled()` / `set_autostart()`), and a completion balloon when a meeting/online transcription finishes
+- **RU/EN interface + fully Russian menu (21.12.2026)** — Russian is the source of truth for UI
+  strings: `_EN` holds the English translations and `T(s)` returns the one for the active language
+  (`_UI`). `[ui] language = auto|ru|en` (default `auto` = the Windows display language); the tray
+  «Язык / Language» submenu switches live — saves to ini and rebuilds the menu via
+  `update_history_menu()`, no restart. Everything is localized: the tray menu, tooltips, balloons,
+  the About/Help/F1 windows, the first-run chooser/download/loading windows and the
+  single-instance/fatal dialogs; the «Они / Я» meeting dialogue becomes «They / Me» in English.
 
 ## Build
 ```
@@ -120,6 +128,7 @@ Output: `dist/voicebutton.exe`
 | MEETING_HOTKEY | (empty) | in-person meeting record toggle key; empty = tray only |
 | ONLINE_HOTKEY | (empty) | online-meeting (system sound + mic) toggle key; empty = tray only |
 | HELP_HOTKEY | (empty) | open the Help window; empty = tray only |
+| UI_LANGUAGE | auto | interface language: auto (follows Windows) / ru / en; switched live from the tray «Язык» |
 | SOUND_FEEDBACK | True | master switch for beeps; BEEP_START / BEEP_STOP switch them separately |
 | OVERLAY_ENABLED | True | mic level bar bottom-right while recording |
 | INITIAL_PROMPT | "Привет, как..." | Russian text hint for punctuation (Whisper) |
@@ -141,4 +150,4 @@ Two pre-built EXE variants are distributed via GitHub Releases:
 | voicebutton-cpu.exe | GigaAM-v4 | no GPU | every Windows x64 PC — THE build, recommended for all (100 MB) |
 | voicebutton-medium.exe | Whisper medium | 6 GB+ VRAM | NVIDIA owners who prefer Whisper (~790 MB, CUDA runtime inside) |
 
-Build both via `python build_releases.py` (patches MODEL_SIZE + ENGINE, runs PyInstaller per variant, renames output, restores the source). History: v1.5.0 (15.12.2026) shipped three files including `voicebutton-large.exe`; the owner dropped large the same day — GigaAM-v4 is the main engine everywhere. v1.6.0 (16.12.2026, tag on eb81375) is the merged tree: cpu + medium built from one source with `build_releases.py --distpath dist_staging`, checked by unit tests, `verify_bundle.py` and `--selftest` on both exes (the CUDA path with Whisper tiny via a temporary ini next to the exe); the large asset was removed from v1.5.0 and branch `local` deleted. Before v1.5.0 the released GPU exes were ~100 MB — built before the cuBLAS fix and crashing on the first F9 on machines without the CUDA Toolkit. v1.7.0 beta 3 (21.12.2026, branch `features/longform`, NOT published yet): F2 + tray basics, built at home in the pinned env, `dist_beta3\voicebutton-cpu.exe` 109 147 424 B, checked by unit tests (18/18), `verify_bundle` (incl. the `.pyd`), the ORT version inside the DLL, and the frozen `--selftest --loopback`; the tray start of this exe and F2 in a real meeting are the owner's hands-on, publishing only after his word.
+Build both via `python build_releases.py` (patches MODEL_SIZE + ENGINE, runs PyInstaller per variant, renames output, restores the source). History: v1.5.0 (15.12.2026) shipped three files including `voicebutton-large.exe`; the owner dropped large the same day — GigaAM-v4 is the main engine everywhere. v1.6.0 (16.12.2026, tag on eb81375) is the merged tree: cpu + medium built from one source with `build_releases.py --distpath dist_staging`, checked by unit tests, `verify_bundle.py` and `--selftest` on both exes (the CUDA path with Whisper tiny via a temporary ini next to the exe); the large asset was removed from v1.5.0 and branch `local` deleted. Before v1.5.0 the released GPU exes were ~100 MB — built before the cuBLAS fix and crashing on the first F9 on machines without the CUDA Toolkit. v1.7.0 beta 3 (21.12.2026, branch `features/longform`, NOT published yet): F2 + tray basics + Help window + RU/EN interface, built at home in the pinned env, `dist_beta3\voicebutton-cpu.exe` 109 161 912 B, checked by unit tests (21/21), `verify_bundle` (incl. the `.pyd`), the ORT version inside the DLL, and the frozen `--selftest --loopback`; the tray start of this exe and F2 in a real meeting are the owner's hands-on, publishing only after his word.

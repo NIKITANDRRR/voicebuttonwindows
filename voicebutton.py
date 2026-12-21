@@ -103,6 +103,171 @@ MODEL_DOWNLOAD_GB = {
 MODEL_CACHE_DIR = None
 # ────────────────────────────────────────────────────────
 
+# ── UI language (RU / EN) ──────────────────────────────
+# Russian is the source of truth for UI strings; _EN holds the English
+# translations and T(s) returns the one for the active language.
+UI_LANGUAGE = "auto"   # "auto" = follow the Windows display language; "ru"/"en" force one
+_UI = "ru"             # resolved language, set after the config is loaded
+
+_EN = {
+    # tray / menu
+    "Справка": "Help",
+    "История": "History",
+    "Движок": "Engine",
+    "Модель": "Model",
+    "Микрофон": "Microphone",
+    "Сигналы": "Beeps",
+    "Язык": "Language",
+    "Выход": "Exit",
+    "Распознать файл…": "Transcribe file…",
+    "■ Остановить запись": "■ Stop recording",
+    "Записать встречу": "Record meeting",
+    "■ Остановить онлайн-встречу": "■ Stop online meeting",
+    "Записать онлайн-встречу": "Record online meeting",
+    "Открыть папку с расшифровками": "Open transcripts folder",
+    "Открыть папку с журналом": "Open log folder",
+    "Запускать с Windows": "Start with Windows",
+    "Открыть настройки (voicebutton.ini)": "Open settings (voicebutton.ini)",
+    "Перезапустить": "Restart",
+    "О программе…": "About…",
+    "Закрыть": "Close",
+    "Страница релизов": "Releases page",
+    "Папка расшифровок": "Transcripts folder",
+    "Документация": "Documentation",
+    # words
+    "вкл": "on",
+    "выкл": "off",
+    "да": "yes",
+    "нет": "no",
+    "(текущий)": "(current)",
+    "только из трея": "from the tray menu",
+    "из меню трея": "from the tray menu",
+    "клавиша {k}": "key {k}",
+    " (бета)": " (beta)",
+    # templates
+    "Системный по умолчанию": "System default",
+    "Системный по умолчанию — {name}": "System default — {name}",
+    "Текущий: {name}": "Current: {name}",
+    "Общий сигнал (ini sound): {v}": "Master (ini sound): {v}",
+    "Сигнал начала записи": "Beep at record start",
+    "Сигнал окончания записи": "Beep at record stop",
+    "{K} — удерживать: диктовка, {C} — непрерывный": "{K} hold = talk, {C} = continuous",
+    "{K} — вставить из истории (последние {N})": "{K} = paste from history ({N} last)",
+    " — не хватает видеопамяти": " — not enough VRAM",
+    # tray tooltip states
+    "Готов": "Ready",
+    "Идёт запись…": "Recording…",
+    "Идёт распознавание…": "Transcribing…",
+    "Микрофон не найден": "No microphone found",
+    "Ошибка (см. журнал)": "Error (see log)",
+    "● Запись встречи…": "● Meeting recording…",
+    "Идёт распознавание встречи…": "Transcribing meeting…",
+    "● Онлайн-встреча…": "● Online meeting…",
+    "Идёт распознавание онлайн-встречи…": "Transcribing online meeting…",
+    "Режим CPU (нет GPU)": "CPU mode (no GPU)",
+    # notifications
+    "Похоже, не тот микрофон — выберите его в меню «Микрофон»": "Wrong microphone? Pick yours under Microphone",
+    "Встреча распознана — текст в папке Meetings (трей → Открыть папку с расшифровками)": "Meeting transcribed — text in the Meetings folder (tray → Open transcripts folder)",
+    "Захват системного звука недоступен: нет библиотеки PyAudioWPatch": "System audio capture unavailable: PyAudioWPatch library missing",
+    "Не удалось начать онлайн-встречу: {e}": "Could not start the online meeting: {e}",
+    "Речь не найдена": "No speech found",
+    "Они": "They",
+    "Я": "Me",
+    "Онлайн-встреча распознана: {n} реплик — текст в папке Meetings": "Online meeting transcribed: {n} lines — text in the Meetings folder",
+    "Распознавание онлайн-встречи не удалось — подробности в журнале": "Online meeting transcription failed — see the log",
+    "Не удалось изменить автозапуск (запись в реестр недоступна)": "Could not change autostart (registry key unavailable)",
+    # F1 transcribe window
+    "VoiceButton — Распознать файл": "VoiceButton — Transcribe file",
+    "Выберите аудиозапись": "Choose an audio file",
+    "Сохранено: {p}": "Saved: {p}",
+    "Остановлено пользователем.": "Stopped by user.",
+    "Распознаю: {p}": "Transcribing: {p}",
+    "Текст сохранён рядом: {p}": "Text saved next to: {p}",
+    "ОШИБКА: {e}": "ERROR: {e}",
+    "Готово.": "Done.",
+    "Выбрать файлы…": "Choose files…",
+    "Распознать": "Transcribe",
+    "Пропустить остальные": "Skip the rest",
+    "Очистить": "Clear",
+    "Сохранить как…": "Save as…",
+    "Все файлы": "All files",
+    # model chooser / loading / download windows
+    "VoiceButton — выберите модель": "VoiceButton — choose model",
+    "Выберите модель Whisper": "Choose a Whisper model",
+    "Ваше оборудование: {reason}": "Your hardware: {reason}",
+    "★ рекомендуется": "★ recommended",
+    "По умолчанию": "Use default",
+    "Загрузка модели {shown} ({size})": "Downloading {shown} model ({size})",
+    "Первый запуск — подождите.": "First run only — please wait.",
+    "Загрузка модели {shown}…": "Loading {shown} model…",
+    "Загрузка модели {label}": "Downloading {label} model",
+    "Подключение к huggingface.co…": "Connecting to huggingface.co…",
+    "Только первый запуск — модель ~0.25 ГБ, сохраняется для будущих запусков.": "First run only — the model is ~0.25 GB and is saved for future runs.",
+    "Нет данных {n} с — проверьте сеть/прокси": "No data for {n} s — check network/proxy",
+    "Файл {i}/{n}: {name} · прошло {t} с": "File {i}/{n}: {name} · elapsed {t} s",
+    # error dialogs
+    "VoiceButton — ошибка загрузки": "VoiceButton — Download failed",
+    "Не удалось скачать {label}:\n{err}\n\nПроверьте доступ к huggingface.co (сеть/прокси).\nЖурнал: {log}": "Could not download {label}:\n{err}\n\nCheck network/proxy access to huggingface.co.\nLog: {log}",
+    "VoiceButton — ошибка": "VoiceButton — Error",
+    "Не удалось загрузить Whisper {size}:\n{err}": "Failed to load Whisper {size}:\n{err}",
+    "Не удалось загрузить {model}:\n{err}": "Failed to load {model}:\n{err}",
+    "VoiceButton — не хватает видеопамяти": "VoiceButton — Not Enough VRAM",
+    "Whisper {size} требует ~{gb} ГБ видеопамяти.\nУ вашей видеокарты {have:.0f} ГБ.\n\nВыберите модель поменьше: трей → Модель → отмеченную ★\n(рекомендована для вашей видеокарты).": "Whisper {size} requires ~{gb} GB VRAM.\nYour GPU has {have:.0f} GB.\n\nPick a smaller model: tray menu → Model → choose one\nmarked ★ (recommended for your GPU).",
+    # single-instance / fatal dialogs
+    "VoiceButton уже запущен — ищите зелёный значок микрофона в трее.\nЭто окно сейчас закроется, второй экземпляр запущен не будет (иначе каждая диктовка вставлялась бы дважды).": "VoiceButton is already running — look for the green microphone icon in the tray.\nThis window will close and no second copy will start (otherwise every dictation would paste twice).",
+    "VoiceButton не запустился:\n\n{err}\n\nПолный лог:\n{log}": "VoiceButton failed to start:\n\n{err}\n\nFull log:\n{log}",
+    # settings header written to a fresh ini
+    "; VoiceButton — настройки этой машины (пример: voicebutton.ini.example).\n; Удалите файл, чтобы вернуть значения по умолчанию.\n; Правки действуют после перезапуска: трей → Перезапустить.\n": "; VoiceButton — settings for this machine (example: voicebutton.ini.example).\n; Delete the file to return to the defaults.\n; Edits apply after a restart: tray → Restart.\n",
+    # progress-window titles
+    "VoiceButton — распознавание встречи": "VoiceButton — transcribing meeting",
+    "VoiceButton — распознавание онлайн-встречи": "VoiceButton — transcribing online meeting",
+    # about window
+    "О программе — VoiceButton": "About — VoiceButton",
+    "Справка — VoiceButton": "Help — VoiceButton",
+    "Голосовой ввод: держите клавишу, говорите, отпустите — текст вставится в окно.": "Voice input: hold the key, speak, release — the text pastes into the window.",
+    "Движок: {v}": "Engine: {v}",
+    "Микрофон: {v}": "Microphone: {v}",
+    "Клавиши: {v}": "Keys: {v}",
+    "говорить (удерживать)": "hold to talk",
+    "непрерывный режим": "continuous mode",
+    "вставить из истории": "paste from history",
+    "Встреча: {v} · онлайн-встреча: {w}": "Meeting: {v} · online meeting: {w}",
+    "Запуск с Windows: {v} (переключается в меню трея)": "Start with Windows: {v} (toggle in the tray menu)",
+    "Настройки: {v}": "Settings: {v}",
+    "Журнал: {v}": "Log: {v}",
+    "Расшифровки встреч: {v}": "Meeting transcripts: {v}",
+    "Модели: {v}": "Models: {v}",
+    # VRAM advice (recommend_model reasons)
+    "нет NVIDIA GPU — small на CPU (int8)": "no NVIDIA GPU — small on CPU int8",
+    "{gb:.0f} GB VRAM — large-v3 поместится": "{gb:.0f} GB VRAM — large-v3 fits",
+    "{gb:.0f} GB VRAM — medium поместится": "{gb:.0f} GB VRAM — medium fits",
+    "{gb:.0f} GB VRAM — small поместится": "{gb:.0f} GB VRAM — small fits",
+    "{gb:.0f} GB VRAM — base поместится": "{gb:.0f} GB VRAM — base fits",
+}
+
+
+def _system_ui_is_english():
+    try:
+        import ctypes
+        langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+        return (langid & 0x3FF) == 0x09  # primary language 0x09 = English
+    except Exception:
+        return False
+
+
+def resolve_ui_language():
+    if UI_LANGUAGE == "en":
+        return "en"
+    if UI_LANGUAGE == "ru":
+        return "ru"
+    return "en" if _system_ui_is_english() else "ru"
+
+
+def T(s):
+    """UI string for the active language (Russian passes through unchanged)."""
+    return _EN.get(s, s) if _UI == "en" else s
+
+
 # Logging (file-based since no console in tray mode).
 # Rotating handler prevents log from filling up disk.
 log = logging.getLogger("voicebutton")
@@ -132,7 +297,7 @@ def _load_config_file():
     global ENGINE, GIGAAM_MODEL, TERM_FIXES
     global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
     global SOUND_FEEDBACK, OVERLAY_ENABLED, BEEP_START, BEEP_STOP
-    global LOG_TEXTS, MEETING_DIR, MEETING_HOTKEY, ONLINE_HOTKEY, HELP_HOTKEY
+    global LOG_TEXTS, MEETING_DIR, MEETING_HOTKEY, ONLINE_HOTKEY, HELP_HOTKEY, UI_LANGUAGE
 
     import configparser
     parser = configparser.ConfigParser()
@@ -166,6 +331,9 @@ def _load_config_file():
     MEETING_HOTKEY = parser.get("hotkeys", "meeting", fallback=MEETING_HOTKEY).strip().lower()
     ONLINE_HOTKEY = parser.get("hotkeys", "online", fallback=ONLINE_HOTKEY).strip().lower()
     HELP_HOTKEY = parser.get("hotkeys", "help", fallback=HELP_HOTKEY).strip().lower()
+    _ui = parser.get("ui", "language", fallback=UI_LANGUAGE).strip().lower()
+    if _ui in ("auto", "ru", "en"):
+        UI_LANGUAGE = _ui
 
     SOUND_FEEDBACK = parser.getboolean("feedback", "sound", fallback=SOUND_FEEDBACK)
     # Per-beep switches: default to the master value, so old ini files keep working.
@@ -474,7 +642,7 @@ def show_text_window(title, text, buttons=(), geometry="760x600", auto_close_ms=
     bar.pack(fill="x", padx=14, pady=(4, 12))
     for label, cmd in buttons:
         ttk.Button(bar, text=label, command=cmd).pack(side="left", padx=(0, 8))
-    ttk.Button(bar, text="Закрыть", command=root.destroy).pack(side="right")
+    ttk.Button(bar, text=T("Закрыть"), command=root.destroy).pack(side="right")
     if auto_close_ms:
         root.after(auto_close_ms, root.destroy)
     root.mainloop()
@@ -490,7 +658,7 @@ def _transcribe_window(engine):
     from tkinter import filedialog, ttk
 
     root = tk.Tk()
-    root.title("VoiceButton — Распознать файл")
+    root.title(T("VoiceButton — Распознать файл"))
     root.geometry("820x620")
     tk.Frame(root).pack(fill="x", padx=12, pady=8)
     files = []
@@ -507,9 +675,9 @@ def _transcribe_window(engine):
 
     def _add():
         for p in filedialog.askopenfilenames(
-                title="Выберите аудиозапись",
+                title=T("Выберите аудиозапись"),
                 filetypes=[("Audio", "*.wav *.mp3 *.m4a *.ogg *.flac *.aac *.opus *.webm"),
-                           ("All files", "*.*")]):
+                           (T("Все файлы"), "*.*")]):
             if p and p not in files:
                 files.append(p)
                 lb.insert("end", p)
@@ -528,7 +696,7 @@ def _transcribe_window(engine):
         if p:
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(content)
-            status["text"] = f"Сохранено: {p}"
+            status["text"] = T("Сохранено: {p}").format(p=p)
 
     state = {"running": False, "cancel": False}
 
@@ -543,9 +711,9 @@ def _transcribe_window(engine):
         def _worker():
             for p in list(files):
                 if state["cancel"]:
-                    queue.append(("status", "Остановлено пользователем."))
+                    queue.append(("status", T("Остановлено пользователем.")))
                     break
-                queue.append(("status", f"Распознаю: {p}"))
+                queue.append(("status", T("Распознаю: {p}").format(p=p)))
                 def _prog(done, total, msg=""):
                     queue.append(("prog", done, total, msg))
                 try:
@@ -576,23 +744,23 @@ def _transcribe_window(engine):
                     status["text"] = item[1]
                 elif kind == "text":
                     text.insert("end", f"=== {item[1]} ===\n{item[2]}\n\n")
-                    status["text"] = f"Текст сохранён рядом: {item[3]}"
+                    status["text"] = T("Текст сохранён рядом: {p}").format(p=item[3])
                 elif kind == "err":
-                    text.insert("end", f"=== {item[1]} ===\nОШИБКА: {item[2]}\n\n")
+                    text.insert("end", f"=== {item[1]} ===\n{T('ОШИБКА: {e}').format(e=item[2])}\n\n")
                 elif kind == "done":
                     state["running"] = False
-                    status["text"] = "Готово."
+                    status["text"] = T("Готово.")
                     return
             root.after(100, _poll)
 
         _poll()
 
-    tk.Button(btns, text="Выбрать файлы…", command=_add).pack(side="left", padx=4)
-    tk.Button(btns, text="Распознать", command=_run).pack(side="left", padx=4)
-    tk.Button(btns, text="Пропустить остальные",
+    tk.Button(btns, text=T("Выбрать файлы…"), command=_add).pack(side="left", padx=4)
+    tk.Button(btns, text=T("Распознать"), command=_run).pack(side="left", padx=4)
+    tk.Button(btns, text=T("Пропустить остальные"),
               command=lambda: state.update(cancel=True)).pack(side="left", padx=4)
-    tk.Button(btns, text="Очистить", command=_clear).pack(side="left", padx=4)
-    tk.Button(btns, text="Сохранить как…", command=_save_as).pack(side="left", padx=4)
+    tk.Button(btns, text=T("Очистить"), command=_clear).pack(side="left", padx=4)
+    tk.Button(btns, text=T("Сохранить как…"), command=_save_as).pack(side="left", padx=4)
     root.mainloop()
 
 
@@ -666,6 +834,7 @@ def resolve_engine(device):
 CPU_BUILD = ENGINE == "gigaam"
 
 _load_config_file()
+_UI = resolve_ui_language()
 
 
 # ── Helper functions ─────────────────────────────────────
@@ -783,15 +952,15 @@ def recommend_model():
     """Pick a Whisper size that fits the local hardware. Returns (size, reason)."""
     vram = get_vram_mb()
     if vram is None:
-        return ("small", "no NVIDIA GPU — small on CPU int8")
+        return ("small", T("нет NVIDIA GPU — small на CPU (int8)"))
     gb = vram / 1024
     if gb >= 10:
-        return ("large-v3", f"{gb:.0f} GB VRAM — large-v3 fits")
+        return ("large-v3", T("{gb:.0f} GB VRAM — large-v3 поместится").format(gb=gb))
     if gb >= 5:
-        return ("medium", f"{gb:.0f} GB VRAM — medium fits")
+        return ("medium", T("{gb:.0f} GB VRAM — medium поместится").format(gb=gb))
     if gb >= 2.5:
-        return ("small", f"{gb:.0f} GB VRAM — small fits")
-    return ("base", f"{gb:.0f} GB VRAM — base fits")
+        return ("small", T("{gb:.0f} GB VRAM — small поместится").format(gb=gb))
+    return ("base", T("{gb:.0f} GB VRAM — base поместится").format(gb=gb))
 
 
 def _save_ini_setting(section, key, value):
@@ -918,7 +1087,7 @@ def show_model_chooser():
     sizes = ("tiny", "base", "small", "medium", "large-v2", "large-v3")
 
     root = tk.Tk()
-    root.title("VoiceButton — choose model")
+    root.title(T("VoiceButton — выберите модель"))
     W, H = 480, 330
     root.resizable(False, False)
     root.update_idletasks()
@@ -926,8 +1095,8 @@ def show_model_chooser():
     y = (root.winfo_screenheight() - H) // 2
     root.geometry(f"{W}x{H}+{x}+{y}")
 
-    tk.Label(root, text="Choose a Whisper model", font=("Segoe UI", 12, "bold")).pack(pady=(14, 4))
-    tk.Label(root, text=f"Your hardware: {reason}", font=("Segoe UI", 10), fg="gray").pack()
+    tk.Label(root, text=T("Выберите модель Whisper"), font=("Segoe UI", 12, "bold")).pack(pady=(14, 4))
+    tk.Label(root, text=T("Ваше оборудование: {reason}").format(reason=reason), font=("Segoe UI", 10), fg="gray").pack()
 
     choice = {"size": None}
     var = tk.StringVar(value=rec)
@@ -937,7 +1106,7 @@ def show_model_chooser():
     for s in sizes:
         need = VRAM_MIN_GB.get(s, 0)
         ok = vram is None or vram >= need * 1024
-        mark = "  ★ recommended" if s == rec else ""
+        mark = "  " + T("★ рекомендуется") if s == rec else ""
         label = f"{s}{mark}   — {need} GB VRAM, ~{MODEL_DOWNLOAD_GB.get(s, '?')} GB download"
         rb = tk.Radiobutton(
             frame, text=label, variable=var, value=s,
@@ -956,7 +1125,7 @@ def show_model_chooser():
     btns = tk.Frame(root)
     btns.pack(pady=(2, 12))
     ttk.Button(btns, text="OK", command=_ok).pack(side="left", padx=6)
-    ttk.Button(btns, text="Use default", command=_default).pack(side="left", padx=6)
+    ttk.Button(btns, text=T("По умолчанию"), command=_default).pack(side="left", padx=6)
 
     root.protocol("WM_DELETE_WINDOW", _default)
     root.mainloop()
@@ -1015,10 +1184,10 @@ def show_loading_window(model_size, downloading, engine="Whisper", label=None):
                       if float(dl_gb) < 1 else f"~{dl_gb} GB")
         except (TypeError, ValueError):
             dl_txt = f"~{dl_gb} GB"
-        line1 = f"Downloading {shown} model ({dl_txt})"
-        line2 = "First run only — please wait."
+        line1 = T("Загрузка модели {shown} ({size})").format(shown=shown, size=dl_txt)
+        line2 = T("Первый запуск — подождите.")
     else:
-        line1 = f"Loading {shown} model..."
+        line1 = T("Загрузка модели {shown}…").format(shown=shown)
         line2 = ""
 
     lbl1 = tk.Label(root, text=line1, font=("Segoe UI", 12, "bold"))
@@ -1050,11 +1219,12 @@ def load_model_with_ui(model_size, device, compute_type, download_root):
         if vram is not None and vram < required_gb * 1024:
             vram_gb = vram / 1024
             show_error_dialog(
-                "VoiceButton — Not Enough VRAM",
-                f"Whisper {model_size} requires ~{required_gb} GB VRAM.\n"
-                f"Your GPU has {vram_gb:.0f} GB.\n\n"
-                f"Pick a smaller model: tray menu → Model → choose one\n"
-                f"marked ★ (recommended for your GPU).",
+                T("VoiceButton — не хватает видеопамяти"),
+                T("Whisper {size} требует ~{gb} ГБ видеопамяти.\n"
+                  "У вашей видеокарты {have:.0f} ГБ.\n\n"
+                  "Выберите модель поменьше: трей → Модель → отмеченную ★\n"
+                  "(рекомендована для вашей видеокарты).").format(
+                    size=model_size, gb=required_gb, have=vram_gb),
             )
             log.error(f"VRAM check failed: {vram_gb:.1f} GB < {required_gb} GB required")
             sys.exit(1)
@@ -1096,8 +1266,8 @@ def load_model_with_ui(model_size, device, compute_type, download_root):
     if result["error"]:
         err_str = str(result["error"])
         show_error_dialog(
-            "VoiceButton — Error",
-            f"Failed to load Whisper {model_size}:\n{err_str}",
+            T("VoiceButton — ошибка"),
+            T("Не удалось загрузить Whisper {size}:\n{err}").format(size=model_size, err=err_str),
         )
         sys.exit(1)
 
@@ -1281,16 +1451,16 @@ def download_gigaam_with_ui(model_name, label, target_dir):
     root.geometry(f"+{x}+{y}")
     root.protocol("WM_DELETE_WINDOW", lambda: None)
 
-    tk.Label(root, text=f"Downloading {label} model",
+    tk.Label(root, text=T("Загрузка модели {label}").format(label=label),
              font=("Segoe UI", 12, "bold")).pack(pady=(18, 4))
-    lbl_main = tk.Label(root, text="Connecting to huggingface.co...", font=("Segoe UI", 10))
+    lbl_main = tk.Label(root, text=T("Подключение к huggingface.co…"), font=("Segoe UI", 10))
     lbl_main.pack(pady=(0, 10))
     bar = ttk.Progressbar(root, orient="horizontal", length=400,
                           mode="determinate", maximum=100.0)
     bar.pack(pady=(0, 8))
     lbl_detail = tk.Label(root, text="", font=("Segoe UI", 9), fg="gray")
     lbl_detail.pack(pady=(0, 2))
-    tk.Label(root, text="First run only — the model is ~0.25 GB and is saved for future runs.",
+    tk.Label(root, text=T("Только первый запуск — модель ~0.25 ГБ, сохраняется для будущих запусков."),
              font=("Segoe UI", 8), fg="gray").pack()
 
     q = queue.Queue()
@@ -1328,8 +1498,10 @@ def download_gigaam_with_ui(model_name, label, target_dir):
                         sp = f" · {ui['speed'] / 1048576:.1f} MB/s" if ui["speed"] > 0 else ""
                         lbl_main.config(text=f"{_mb(done)} / {_mb(total)} ({pct:.0f}%){sp}")
                         lbl_detail.config(
-                            text=f"File {st.get('file_i', 0)}/{st.get('files_n', 0)}: "
-                                 f"{os.path.basename(st.get('file', ''))} · elapsed {int(now - ui['start'])} s")
+                            text=T("Файл {i}/{n}: {name} · прошло {t} с").format(
+                                i=st.get("file_i", 0), n=st.get("files_n", 0),
+                                name=os.path.basename(st.get("file", "")),
+                                t=int(now - ui["start"])))
                 elif kind == "done":
                     result["ok"] = True
                     root.after(0, root.destroy)
@@ -1342,7 +1514,7 @@ def download_gigaam_with_ui(model_name, label, target_dir):
             pass
         idle = now - ui["last_update"]
         if idle > 10:
-            lbl_main.config(text=f"No data for {int(idle)} s — check network/proxy")
+            lbl_main.config(text=T("Нет данных {n} с — проверьте сеть/прокси").format(n=int(idle)))
         root.after(150, _poll)
 
     threading.Thread(target=_worker, daemon=True).start()
@@ -1376,9 +1548,10 @@ def load_gigaam_with_ui(model_name):
         ok, err = download_gigaam_with_ui(model_name, label, target)
         if not ok:
             log.error(f"GigaAM download failed: {err}")
-            show_error_dialog("VoiceButton — Download failed",
-                              f"Could not download {label}:\n{err}\n\n"
-                              f"Check network/proxy access to huggingface.co.\nLog: {LOG_FILE}")
+            show_error_dialog(T("VoiceButton — ошибка загрузки"),
+                              T("Не удалось скачать {label}:\n{err}\n\n"
+                                "Проверьте доступ к huggingface.co (сеть/прокси).\nЖурнал: {log}").format(
+                                    label=label, err=err, log=LOG_FILE))
             sys.exit(1)
         local = target
         log.info(f"Model downloaded to {local}")
@@ -1399,8 +1572,8 @@ def load_gigaam_with_ui(model_name):
     threading.Thread(target=_load, daemon=True).start()
     win.mainloop()
     if result["error"] is not None:
-        show_error_dialog("VoiceButton — Error",
-                          f"Failed to load {model_name}:\n{result['error']}")
+        show_error_dialog(T("VoiceButton — ошибка"),
+                          T("Не удалось загрузить {model}:\n{err}").format(model=model_name, err=result["error"]))
         sys.exit(1)
     log.info("Model loaded.")
     return result["model"]
@@ -1573,9 +1746,9 @@ def main():
         print("VoiceButton is already running (check the tray). Exiting.")
         ctypes.windll.user32.MessageBoxW(
             0,
-            "VoiceButton уже запущен — ищите зелёный значок микрофона в трее.\n"
-            "Это окно сейчас закроется, второй экземпляр запущен не будет "
-            "(иначе каждая диктовка вставлялась бы дважды).",
+            T("VoiceButton уже запущен — ищите зелёный значок микрофона в трее.\n"
+              "Это окно сейчас закроется, второй экземпляр запущен не будет "
+              "(иначе каждая диктовка вставлялась бы дважды)."),
             "VoiceButton",
             0x40,
         )
@@ -1587,6 +1760,7 @@ def main():
     # Windows only blocks a plain program from elevated target windows.
     import platform as _platform
     log.info(f"VoiceButton {APP_VERSION} on {_platform.platform()} / {_platform.processor()}")
+    log.info(f"UI language: {_UI} (config: {UI_LANGUAGE})")
     if sys.platform == "win32":
         is_admin = ctypes.windll.shell32.IsUserAnAdmin() != 0
         if not is_admin:
@@ -1698,7 +1872,7 @@ def main():
     def set_tray(recording_active, text):
         if icon_ref["icon"]:
             icon_ref["icon"].icon = mic_icon(recording_active)
-            icon_ref["icon"].title = f"VoiceButton — {text}"
+            icon_ref["icon"].title = f"VoiceButton — {T(text)}"
 
     # ── Audio ───────────────────────────────────────────────
     def audio_callback(indata, frames, time_info, status):
@@ -1961,14 +2135,14 @@ def main():
             return True
         mic_state["ok"] = False
         log.error(f"No working microphone found: {last_err}")
-        set_tray(False, "No microphone found")
+        set_tray(False, T("Микрофон не найден"))
         return False
     def start_recording():
         recording["active"] = True
         recording["frames"] = []
         overlay["visible"] = True
         play_beep(880, 0.10, "start")
-        set_tray(True, "Recording...")
+        set_tray(True, T("Идёт запись…"))
         log.info("● Recording...")
 
     def stop_and_transcribe():
@@ -1977,7 +2151,7 @@ def main():
         play_beep(440, 0.15, "stop")
         if not meeting["active"]:
             close_stream()  # release the mic immediately — other apps can use it
-        set_tray(False, "Transcribing...")
+        set_tray(False, T("Идёт распознавание…"))
         log.info("Transcribing...")
 
         # NEVER transcribe inside the hotkey callback: a low-level keyboard
@@ -1992,7 +2166,7 @@ def main():
         try:
             with recording["lock"]:
                 if not recording["frames"]:
-                    set_tray(False, "Ready")
+                    set_tray(False, T("Готов"))
                     return
                 audio = np.concatenate(recording["frames"], axis=0)
                 recording["frames"] = []
@@ -2015,7 +2189,7 @@ def main():
             log.info(f"dur={duration:.1f}s peak={peak:.4f} rms={rms:.4f}")
             if duration < 0.3:
                 log.info("Too short, ignoring.")
-                set_tray(False, "Ready")
+                set_tray(False, T("Готов"))
                 return
             if peak < 0.01:
                 log.warning("Audio is SILENT — wrong mic or muted?")
@@ -2025,10 +2199,10 @@ def main():
                     try:
                         if icon_ref["icon"]:
                             icon_ref["icon"].notify(
-                                "Похоже, не тот микрофон — выберите в Microphone", "VoiceButton")
+                                T("Похоже, не тот микрофон — выберите его в меню «Микрофон»"), "VoiceButton")
                     except Exception:
                         pass
-                set_tray(False, "Ready")
+                set_tray(False, T("Готов"))
                 return
 
             text = engine.transcribe(audio)
@@ -2044,10 +2218,10 @@ def main():
                 paste_text(text)
             else:
                 log.info("(no speech detected)")
-            set_tray(False, "Ready")
+            set_tray(False, T("Готов"))
         except Exception:
             log.exception("Transcription failed — hotkeys kept alive")
-            set_tray(False, "Error (see log)")
+            set_tray(False, T("Ошибка (см. журнал)"))
 
     def _notify(msg, title="VoiceButton"):
         # Balloon from the tray. The icon may be missing in a headless run.
@@ -2069,19 +2243,19 @@ def main():
         try:
             wav = meeting["path"]
             if not wav or not Path(wav).exists():
-                set_tray(False, "Ready")
+                set_tray(False, T("Готов"))
                 return
             audio, sr = load_audio(wav)
             result = _run_with_progress(
-                "VoiceButton — распознавание встречи",
+                T("VoiceButton — распознавание встречи"),
                 lambda prog: transcribe_long(audio, sr, engine, prog))
             _save_meeting_text(Path(wav), result)
-            set_tray(False, "Ready")
+            set_tray(False, T("Готов"))
             log.info(f"Meeting done: {len(result['text'])} chars")
-            _notify("Встреча распознана — текст в папке Meetings (трей → Открыть папку с расшифровками)")
+            _notify(T("Встреча распознана — текст в папке Meetings (трей → Открыть папку с расшифровками)"))
         except Exception:
             log.exception("Meeting transcription failed")
-            set_tray(False, "Error (see log)")
+            set_tray(False, T("Ошибка (см. журнал)"))
 
     def start_meeting():
         if recording["active"]:
@@ -2106,7 +2280,7 @@ def main():
         wf.setframerate(int(mic_state.get("rate", SAMPLE_RATE)))
         meeting.update(active=True, frames=[], wav=wf, path=wav, started=time.time())
         play_beep(880, 0.10)
-        set_tray(True, "● Meeting recording…")
+        set_tray(True, T("● Запись встречи…"))
         log.info(f"Meeting recording started: {wav} @ {mic_state.get('rate')} Hz")
         update_history_menu()
         return True
@@ -2123,7 +2297,7 @@ def main():
             meeting["wav"] = None
         if not recording["active"]:
             close_stream()
-        set_tray(False, "Transcribing meeting…")
+        set_tray(False, T("Идёт распознавание встречи…"))
         log.info(f"Meeting recording stopped: {meeting['path']} "
                  f"({time.time() - meeting['started']:.0f}s)")
         update_history_menu()
@@ -2147,7 +2321,7 @@ def main():
             import pyaudiowpatch as pyaudio
         except Exception as e:
             log.error(f"Online meeting needs PyAudioWPatch (pip install pyaudiowpatch): {e}")
-            _notify("Захват системного звука недоступен: нет библиотеки PyAudioWPatch")
+            _notify(T("Захват системного звука недоступен: нет библиотеки PyAudioWPatch"))
             return False
         pa, lb_s, mic_s, lb_wf, mic_wf = None, None, None, None, None
         try:
@@ -2239,12 +2413,12 @@ def main():
                     pa.terminate()
                 except Exception:
                     pass
-            _notify(f"Не удалось начать онлайн-встречу: {e}")
+            _notify(T("Не удалось начать онлайн-встречу: {e}").format(e=e))
             return False
         online.update(active=True, pa=pa, lb=lb_s, mic=mic_s, lb_wav=lb_wf, mic_wav=mic_wf,
                       base=str(base), started=t0)
         play_beep(880, 0.10)
-        set_tray(True, "● Online meeting…")
+        set_tray(True, T("● Онлайн-встреча…"))
         log.info(f"Online meeting started: system sound '{lb_dev['name']}' @ {lb_rate} Hz, "
                  f"mic '{mic_dev['name']}' @ {mic_rate} Hz (WASAPI shared) -> {base}-system/-mic.wav")
         update_history_menu()
@@ -2281,7 +2455,7 @@ def main():
         if not online["active"]:
             return
         _close_online()
-        set_tray(False, "Transcribing online meeting…")
+        set_tray(False, T("Идёт распознавание онлайн-встречи…"))
         log.info(f"Online meeting stopped: {online['base']}-system/-mic.wav "
                  f"({time.time() - online['started']:.0f}s)")
         update_history_menu()
@@ -2297,7 +2471,7 @@ def main():
         try:
             base = online.get("base")
             if not base or not Path(base + "-system.wav").exists():
-                set_tray(False, "Ready")
+                set_tray(False, T("Готов"))
                 return
             tracks = {}
 
@@ -2310,22 +2484,23 @@ def main():
                         prog(_o + 0.5 * done / max(total, 1), 1.0, f"{_w}: {msg}" if msg else _w)
                     tracks[key] = transcribe_long(audio, sr, engine, cb)
                 return tracks
-            tracks = _run_with_progress("VoiceButton — распознавание онлайн-встречи", _work)
-            rows = interleave_tracks(tracks["remote"]["segments"], tracks["local"]["segments"])
+            tracks = _run_with_progress(T("VoiceButton — распознавание онлайн-встречи"), _work)
+            rows = interleave_tracks(tracks["remote"]["segments"], tracks["local"]["segments"],
+                                     label_remote=T("Они"), label_local=T("Я"))
             text = format_dialogue(rows)
             Path(base + ".txt").write_text(text, encoding="utf-8")
             Path(base + ".json").write_text(json.dumps(
                 {"file": base + "-system.wav", "text": text, "dialogue": rows,
                  "remote": tracks["remote"]["segments"], "local": tracks["local"]["segments"]},
                 ensure_ascii=False, indent=1), encoding="utf-8")
-            set_tray(False, "Ready")
+            set_tray(False, T("Готов"))
             log.info(f"Online meeting done: {len(rows)} lines -> {base}.txt")
-            _notify("Речь не найдена" if not rows else
-                    f"Онлайн-встреча распознана: {len(rows)} реплик — текст в папке Meetings")
+            _notify(T("Речь не найдена") if not rows else
+                    T("Онлайн-встреча распознана: {n} реплик — текст в папке Meetings").format(n=len(rows)))
         except Exception:
             log.exception("Online meeting transcription failed")
-            set_tray(False, "Error (see log)")
-            _notify("Распознавание онлайн-встречи не удалось — подробности в журнале")
+            set_tray(False, T("Ошибка (см. журнал)"))
+            _notify(T("Распознавание онлайн-встречи не удалось — подробности в журнале"))
 
     def on_transcribe_file(_icon=None, _item=None):
         open_transcribe_window(engine)
@@ -2352,9 +2527,9 @@ def main():
         try:
             if not CONFIG_FILE.exists():
                 CONFIG_FILE.write_text(
-                    "; VoiceButton — настройки этой машины (пример: voicebutton.ini.example).\n"
-                    "; Удалите файл, чтобы вернуть значения по умолчанию.\n"
-                    "; Правки действуют после перезапуска: трей → Перезапустить.\n",
+                    T("; VoiceButton — настройки этой машины (пример: voicebutton.ini.example).\n"
+                      "; Удалите файл, чтобы вернуть значения по умолчанию.\n"
+                      "; Правки действуют после перезапуска: трей → Перезапустить.\n"),
                     encoding="utf-8")
                 log.info(f"Created empty config: {CONFIG_FILE}")
             os.startfile(CONFIG_FILE)
@@ -2366,7 +2541,7 @@ def main():
         ok = set_autostart(want)
         log.info(f"Autostart -> {'on' if want else 'off'}: {'ok' if ok else 'FAILED'}")
         if not ok:
-            _notify("Не удалось изменить автозапуск (запись в реестр недоступна)")
+            _notify(T("Не удалось изменить автозапуск (запись в реестр недоступна)"))
         update_history_menu()
 
     def on_about(_icon=None, _item=None):
@@ -2377,22 +2552,28 @@ def main():
         # thread, like the F1 window: the tray thread must not block.
         import tkinter as tk
         from tkinter import ttk
-        meet = "клавиша " + MEETING_HOTKEY.upper() if MEETING_HOTKEY else "только из трея"
-        onet = "клавиша " + ONLINE_HOTKEY.upper() if ONLINE_HOTKEY else "только из трея"
-        info = (
-            "Голосовой ввод: держите клавишу, говорите, отпустите — текст вставится в окно.\n\n"
-            f"Движок: {engine.describe()} ({device})\n"
-            f"Микрофон: {mic_state['name']}\n"
-            f"Клавиши: {HOTKEY.upper()} — говорить (удерживать), {CONTINUOUS_HOTKEY.upper()} — непрерывный режим,\n"
-            f"          {HISTORY_KEY.upper()} — вставить из истории\n"
-            f"Встреча: {meet} · онлайн-встреча: {onet}\n"
-            f"Запуск с Windows: {'да' if autostart_enabled() else 'нет'} (переключается в меню трея)\n\n"
-            f"Настройки: {CONFIG_FILE}\n"
-            f"Журнал: {LOG_FILE}\n"
-            f"Расшифровки встреч: {MEETING_DIR}\n"
-            f"Модели: {cache_display}")
+        def _src(k):
+            return T("клавиша {k}").format(k=k.upper()) if k else T("только из трея")
+        meet = _src(MEETING_HOTKEY)
+        onet = _src(ONLINE_HOTKEY)
+        on_word = T("да") if autostart_enabled() else T("нет")
+        info = "\n".join([
+            T("Голосовой ввод: держите клавишу, говорите, отпустите — текст вставится в окно."),
+            "",
+            T("Движок: {v}").format(v=f"{engine.describe()} ({device})"),
+            T("Микрофон: {v}").format(v=mic_state["name"]),
+            T("Клавиши: {v}").format(v=f"{HOTKEY.upper()} — {T('говорить (удерживать)')}, {CONTINUOUS_HOTKEY.upper()} — {T('непрерывный режим')}"),
+            f"          {HISTORY_KEY.upper()} — {T('вставить из истории')}",
+            T("Встреча: {v} · онлайн-встреча: {w}").format(v=meet, w=onet),
+            T("Запуск с Windows: {v} (переключается в меню трея)").format(v=on_word),
+            "",
+            T("Настройки: {v}").format(v=str(CONFIG_FILE)),
+            T("Журнал: {v}").format(v=LOG_FILE),
+            T("Расшифровки встреч: {v}").format(v=MEETING_DIR),
+            T("Модели: {v}").format(v=cache_display),
+        ])
         root = tk.Tk()
-        root.title("О программе — VoiceButton")
+        root.title(T("О программе — VoiceButton"))
         root.geometry("620x420")
         root.attributes("-topmost", True)
         body = tk.Frame(root)
@@ -2409,9 +2590,9 @@ def main():
         def _releases():
             import webbrowser
             webbrowser.open(RELEASES_URL)
-        ttk.Button(btns, text="Справка", command=on_help).pack(side="left")
-        ttk.Button(btns, text="Страница релизов", command=_releases).pack(side="left")
-        ttk.Button(btns, text="Закрыть", command=root.destroy).pack(side="right")
+        ttk.Button(btns, text=T("Справка"), command=on_help).pack(side="left")
+        ttk.Button(btns, text=T("Страница релизов"), command=_releases).pack(side="left")
+        ttk.Button(btns, text=T("Закрыть"), command=root.destroy).pack(side="right")
         root.mainloop()
 
     def on_help(_icon=None, _item=None):
@@ -2420,58 +2601,107 @@ def main():
     def _help_text():
         # Built from the LIVE config: remapped hotkeys show up as remapped.
         def _k(key):
-            return key.upper() if key else "из меню трея"
-        beta = " (бета)" if "b" in APP_VERSION.lower() else ""
-        return "\n".join([
-            "## Как пользоваться",
-            f"1. Поставьте курсор туда, куда нужен текст.",
-            f"2. Зажмите {HOTKEY.upper()} и говорите — в углу экрана видна полоска уровня.",
-            "3. Отпустите — текст вставится сам. Буфер обмена при этом сохраняется.",
-            "",
-            "## Горячие клавиши",
-            f"• {HOTKEY.upper()} — удерживать: диктовка",
-            f"• {CONTINUOUS_HOTKEY.upper()} — непрерывный режим (вкл/выкл)",
-            f"• {HISTORY_KEY.upper()} — вставить последнюю диктовку; каждое следующее нажатие — на шаг назад (в истории {HISTORY_SIZE} последних)",
-            f"• Запись встречи — {_k(MEETING_HOTKEY)}",
-            f"• Запись онлайн-встречи — {_k(ONLINE_HOTKEY)}",
-            f"• Справка — {_k(HELP_HOTKEY)}",
-            "",
-            "## Возможности",
-            "• Диктовка в любое окно: текст вставляется в позицию курсора.",
-            "• Непрерывный режим — для длинных фрагментов без удержания клавиши.",
-            "• История последних диктовок — меню History, строка вставляется щелчком.",
-            "• Распознать файл… — wav, mp3, m4a, ogg и другие: текст в окне, «Сохранить» куда нужно.",
-            "• Записать встречу — микрофон в WAV, по остановке текст и JSON с таймкодами.",
-            "• Записать онлайн-встречу — собеседники (системный звук) и вы (микрофон) двумя дорожками; по остановке диалог «Они / Я» с таймкодами. Микрофон берётся в общем режиме, поэтому программа встречи его не теряет.",
-            "• Microphone — выбор микрофона; если выбранного нет, берётся системный.",
-            "• Engine и Model — движок и модель распознавания (перезапуск).",
-            "• Beeps — сигналы начала и окончания записи.",
-            "• Запускать с Windows — галочка в меню, права администратора не нужны.",
-            "",
-            "## Где что лежит",
-            f"• Расшифровки встреч и онлайн-встреч: {MEETING_DIR}",
-            f"• Настройки: {CONFIG_FILE} (открываются из меню; правки применяются после «Перезапустить»)",
-            f"• Журнал: {LOG_FILE}",
-            f"• Модели: {cache_display}",
-            "",
-            "## Если что-то не так",
-            "• Текста нет, в журнале «Audio is SILENT» — не тот микрофон: выберите его в меню Microphone.",
-            "• Вставка не сработала — целевое окно запущено от имени администратора (вне охвата).",
-            "• Фраза обрезалась — не держите длинных пауз внутри диктовки; отпустите и нажмите снова.",
-            "• Всё остальное — журнал: трей → Открыть папку с журналом.",
-            "",
-            "## Настройки (voicebutton.ini)",
-            "Файл рядом с программой; отсутствует — значения по умолчанию. Секции: [model] движок, модель, устройство; [audio] микрофон; [hotkeys] клавиши; [prompt] словарь терминов и замены; [feedback] сигналы и индикатор; [log] журнал; [meetings] папка расшифровок. Пример — voicebutton.ini.example в репозитории.",
-            "",
-            "## О программе",
-            f"VoiceButton {APP_VERSION}{beta} · {engine.describe()} ({device}) · микрофон: {mic_state['name']}",
-        ])
+            return key.upper() if key else T("из меню трея")
+        beta = T(" (бета)") if "b" in APP_VERSION.lower() else ""
+        eng = f"{engine.describe()} ({device})"
+        mic = mic_state["name"]
+        if _UI == "en":
+            lines = [
+                "## How to use",
+                "1. Put the cursor where you want the text.",
+                f"2. Hold {HOTKEY.upper()} and speak — a level bar shows in the corner.",
+                "3. Release — the text pastes itself. The clipboard is preserved.",
+                "",
+                "## Hotkeys",
+                f"• {HOTKEY.upper()} — hold: dictation",
+                f"• {CONTINUOUS_HOTKEY.upper()} — continuous mode (on/off)",
+                f"• {HISTORY_KEY.upper()} — paste the last dictation; each next press goes one step back (last {HISTORY_SIZE} kept)",
+                f"• Record a meeting — {_k(MEETING_HOTKEY)}",
+                f"• Record an online meeting — {_k(ONLINE_HOTKEY)}",
+                f"• Help — {_k(HELP_HOTKEY)}",
+                "",
+                "## Features",
+                "• Dictation into any window: the text is pasted at the cursor.",
+                "• Continuous mode — for long passages without holding the key.",
+                "• History of recent dictations — the History menu pastes a line on click.",
+                "• Transcribe file… — wav, mp3, m4a, ogg and more: text in the window, «Save» wherever you want.",
+                "• Record a meeting — the microphone to WAV; on stop, text and a JSON with timestamps.",
+                "• Record an online meeting — the others (system sound) and you (microphone) as two tracks; on stop, a «They / Me» dialogue with timestamps. The microphone is taken in shared mode, so the meeting app keeps it.",
+                "• Microphone — pick a microphone; if the chosen one is gone, the system default is used.",
+                "• Engine and Model — the recognition engine and model (restart).",
+                "• Beeps — record start/stop signals.",
+                "• Start with Windows — a menu tick, no administrator rights needed.",
+                "",
+                "## Where things are",
+                f"• Meeting and online-meeting transcripts: {MEETING_DIR}",
+                f"• Settings: {CONFIG_FILE} (open from the menu; edits apply after «Restart»)",
+                f"• Log: {LOG_FILE}",
+                f"• Models: {cache_display}",
+                "",
+                "## If something is wrong",
+                "• No text and «Audio is SILENT» in the log — wrong microphone: pick it under Microphone.",
+                "• The paste did not land — the target window runs as administrator (out of scope).",
+                "• The phrase was cut — don't leave long pauses inside a dictation; release and press again.",
+                "• Everything else — the log: tray → Open log folder.",
+                "",
+                "## Settings (voicebutton.ini)",
+                "The file sits next to the program; if absent, defaults are used. Sections: [model] engine, model, device; [audio] microphone; [hotkeys] keys; [prompt] vocabulary and fixes; [feedback] beeps and the level bar; [ui] language; [log] log; [meetings] transcripts folder. Example — voicebutton.ini.example in the repository.",
+                "",
+                "## About",
+                f"VoiceButton {APP_VERSION}{beta} · {eng} · microphone: {mic}",
+            ]
+        else:
+            lines = [
+                "## Как пользоваться",
+                "1. Поставьте курсор туда, куда нужен текст.",
+                f"2. Зажмите {HOTKEY.upper()} и говорите — в углу экрана видна полоска уровня.",
+                "3. Отпустите — текст вставится сам. Буфер обмена при этом сохраняется.",
+                "",
+                "## Горячие клавиши",
+                f"• {HOTKEY.upper()} — удерживать: диктовка",
+                f"• {CONTINUOUS_HOTKEY.upper()} — непрерывный режим (вкл/выкл)",
+                f"• {HISTORY_KEY.upper()} — вставить последнюю диктовку; каждое следующее нажатие — на шаг назад (в истории {HISTORY_SIZE} последних)",
+                f"• Запись встречи — {_k(MEETING_HOTKEY)}",
+                f"• Запись онлайн-встречи — {_k(ONLINE_HOTKEY)}",
+                f"• Справка — {_k(HELP_HOTKEY)}",
+                "",
+                "## Возможности",
+                "• Диктовка в любое окно: текст вставляется в позицию курсора.",
+                "• Непрерывный режим — для длинных фрагментов без удержания клавиши.",
+                "• История последних диктовок — меню «История», строка вставляется щелчком.",
+                "• Распознать файл… — wav, mp3, m4a, ogg и другие: текст в окне, «Сохранить» куда нужно.",
+                "• Записать встречу — микрофон в WAV, по остановке текст и JSON с таймкодами.",
+                "• Записать онлайн-встречу — собеседники (системный звук) и вы (микрофон) двумя дорожками; по остановке диалог «Они / Я» с таймкодами. Микрофон берётся в общем режиме, поэтому программа встречи его не теряет.",
+                "• Микрофон — выбор микрофона; если выбранного нет, берётся системный.",
+                "• Движок и модель — движок и модель распознавания (перезапуск).",
+                "• Сигналы — сигналы начала и окончания записи.",
+                "• Запускать с Windows — галочка в меню, права администратора не нужны.",
+                "",
+                "## Где что лежит",
+                f"• Расшифровки встреч и онлайн-встреч: {MEETING_DIR}",
+                f"• Настройки: {CONFIG_FILE} (открываются из меню; правки применяются после «Перезапустить»)",
+                f"• Журнал: {LOG_FILE}",
+                f"• Модели: {cache_display}",
+                "",
+                "## Если что-то не так",
+                "• Текста нет, в журнале «Audio is SILENT» — не тот микрофон: выберите его в меню «Микрофон».",
+                "• Вставка не сработала — целевое окно запущено от имени администратора (вне охвата).",
+                "• Фраза обрезалась — не держите длинных пауз внутри диктовки; отпустите и нажмите снова.",
+                "• Всё остальное — журнал: трей → Открыть папку с журналом.",
+                "",
+                "## Настройки (voicebutton.ini)",
+                "Файл рядом с программой; отсутствует — значения по умолчанию. Секции: [model] движок, модель, устройство; [audio] микрофон; [hotkeys] клавиши; [prompt] словарь терминов и замены; [feedback] сигналы и индикатор; [ui] язык; [log] журнал; [meetings] папка расшифровок. Пример — voicebutton.ini.example в репозитории.",
+                "",
+                "## О программе",
+                f"VoiceButton {APP_VERSION}{beta} · {engine.describe()} ({device}) · микрофон: {mic_state['name']}",
+            ]
+        return "\n".join(lines)
 
     def _help_window():
         import webbrowser
-        show_text_window("Справка — VoiceButton", _help_text(),
-                         buttons=[("Папка расшифровок", on_open_meetings),
-                                  ("Документация", lambda: webbrowser.open(DOCS_URL))])
+        show_text_window(T("Справка — VoiceButton"), _help_text(),
+                         buttons=[(T("Папка расшифровок"), on_open_meetings),
+                                  (T("Документация"), lambda: webbrowser.open(DOCS_URL))])
 
     def _foreground_info():
         """pid / exe / title of the window the paste will land in (diagnostics)."""
@@ -2807,13 +3037,14 @@ def main():
         return _toggle
 
     def build_beep_menu():
+        onoff = T("вкл") if SOUND_FEEDBACK else T("выкл")
         items = [
-            pystray.MenuItem(f"Master (ini sound): {'on' if SOUND_FEEDBACK else 'off'}",
+            pystray.MenuItem(T("Общий сигнал (ini sound): {v}").format(v=onoff),
                              None, enabled=False),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Beep at record start", _make_beep_toggle("start"),
+            pystray.MenuItem(T("Сигнал начала записи"), _make_beep_toggle("start"),
                              checked=lambda item: BEEP_START, enabled=SOUND_FEEDBACK),
-            pystray.MenuItem("Beep at record stop", _make_beep_toggle("stop"),
+            pystray.MenuItem(T("Сигнал окончания записи"), _make_beep_toggle("stop"),
                              checked=lambda item: BEEP_STOP, enabled=SOUND_FEEDBACK),
         ]
         return items
@@ -2823,7 +3054,7 @@ def main():
         rec, reason = recommend_model()
         vram = get_vram_mb()
         items = [
-            pystray.MenuItem(f"Current: Whisper {MODEL_SIZE} ({device})", None, enabled=False),
+            pystray.MenuItem(T("Текущий: {name}").format(name=f"Whisper {MODEL_SIZE} ({device})"), None, enabled=False),
             pystray.MenuItem(f"GPU: {reason}", None, enabled=False),
             pystray.Menu.SEPARATOR,
         ]
@@ -2833,7 +3064,7 @@ def main():
             mark = "  ★" if size == rec else ""
             label = f"{size}{mark}  ({need} GB VRAM, ~{MODEL_DOWNLOAD_GB.get(size, '?')} GB download)"
             if not ok:
-                label += "  — not enough VRAM"
+                label += T(" — не хватает видеопамяти")
             items.append(pystray.MenuItem(label, _make_model_switch(size), enabled=ok and size != MODEL_SIZE))
         return items
 
@@ -2900,17 +3131,17 @@ def main():
             reps.append(lst[0][1])  # best endpoint's name (display + save value)
         reps.sort(key=str.lower)
 
-        items = [pystray.MenuItem(f"Current: {mic_state['name']}", None, enabled=False)]
+        items = [pystray.MenuItem(T("Текущий: {name}").format(name=mic_state["name"]), None, enabled=False)]
         _shown = mic_state["name"] if mic_state["name"] != "System default" else ""
-        _default_label = f"System default — {_shown}" if _shown else "System default"
+        _default_label = T("Системный по умолчанию — {name}").format(name=_shown) if _shown else T("Системный по умолчанию")
         if mic_state["is_default"]:
-            items.append(pystray.MenuItem(_default_label + "  (current)", None, enabled=False))
+            items.append(pystray.MenuItem(_default_label + "  " + T("(текущий)"), None, enabled=False))
         else:
-            items.append(pystray.MenuItem("System default", _make_ini_switch("audio", "mic", "")))
+            items.append(pystray.MenuItem(T("Системный по умолчанию"), _make_ini_switch("audio", "mic", "")))
         items.append(pystray.Menu.SEPARATOR)
         for name in reps:
             if name == mic_state["name"] and not mic_state["is_default"]:
-                items.append(pystray.MenuItem(name[:48] + "  (current)", None, enabled=False))
+                items.append(pystray.MenuItem(name[:48] + "  " + T("(текущий)"), None, enabled=False))
             else:
                 items.append(pystray.MenuItem(name[:48], _make_ini_switch("audio", "mic", name)))
         return items
@@ -2918,59 +3149,86 @@ def main():
     def build_engine_menu():
         """Items for the Engine submenu (switch saves to ini and restarts)."""
         items = [
-            pystray.MenuItem(f"Current: {engine.describe()} ({device})", None, enabled=False),
+            pystray.MenuItem(T("Текущий: {name}").format(name=f"{engine.describe()} ({device})"), None, enabled=False),
             pystray.Menu.SEPARATOR,
         ]
         for kind, label in (("gigaam", "GigaAM-v4 (CPU)"),
                             ("whisper", f"Whisper {MODEL_SIZE}")):
             if engine.kind == kind:
-                items.append(pystray.MenuItem(label + "  (current)", None, enabled=False))
+                items.append(pystray.MenuItem(label + "  " + T("(текущий)"), None, enabled=False))
             else:
                 items.append(pystray.MenuItem(label, _make_ini_switch("model", "engine", kind)))
+        return items
+
+    def _make_language_switch(lang):
+        def _sw(icon, item):
+            global _UI, UI_LANGUAGE
+            if UI_LANGUAGE == lang and _UI == lang:
+                return
+            log.info(f"UI language -> {lang}")
+            try:
+                _save_ini_setting("ui", "language", lang)
+            except Exception as e:
+                log.error(f"Config save failed: {e}")
+                return
+            UI_LANGUAGE = lang
+            _UI = lang
+            update_history_menu()
+        return _sw
+
+    def build_language_menu():
+        cur = resolve_ui_language()
+        items = []
+        for lang, name in (("ru", "Русский"), ("en", "English")):
+            if lang == cur:
+                items.append(pystray.MenuItem(name + "  " + T("(текущий)"), None, enabled=False))
+            else:
+                items.append(pystray.MenuItem(name, _make_language_switch(lang)))
         return items
 
     def build_menu():
         items = [
             pystray.MenuItem("VoiceButton", None, enabled=False),
-            pystray.MenuItem(f"{HOTKEY.upper()} hold = talk, {CONTINUOUS_HOTKEY.upper()} = continuous", None, enabled=False),
-            pystray.MenuItem(f"{HISTORY_KEY.upper()} = paste from history ({HISTORY_SIZE} last)", None, enabled=False),
+            pystray.MenuItem(T("{K} — удерживать: диктовка, {C} — непрерывный").format(K=HOTKEY.upper(), C=CONTINUOUS_HOTKEY.upper()), None, enabled=False),
+            pystray.MenuItem(T("{K} — вставить из истории (последние {N})").format(K=HISTORY_KEY.upper(), N=HISTORY_SIZE), None, enabled=False),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Справка", on_help),
+            pystray.MenuItem(T("Справка"), on_help),
         ]
         if history["items"]:
             sub = []
             for pos, txt in enumerate(reversed(history["items"])):
                 label = txt if len(txt) <= 50 else txt[:50] + "..."
                 sub.append(pystray.MenuItem(label, _make_history_paster(len(history["items"]) - 1 - pos)))
-            items.append(pystray.MenuItem("History", pystray.Menu(*sub)))
+            items.append(pystray.MenuItem(T("История"), pystray.Menu(*sub)))
             items.append(pystray.Menu.SEPARATOR)
-        items.append(pystray.MenuItem("Engine", pystray.Menu(*build_engine_menu())))
+        items.append(pystray.MenuItem(T("Движок"), pystray.Menu(*build_engine_menu())))
         if engine.kind == "whisper":  # Whisper model picker; GigaAM has one model
-            items.append(pystray.MenuItem("Model", pystray.Menu(*build_model_menu())))
+            items.append(pystray.MenuItem(T("Модель"), pystray.Menu(*build_model_menu())))
         items += [
-            pystray.MenuItem("Microphone", pystray.Menu(*build_mic_menu())),
+            pystray.MenuItem(T("Микрофон"), pystray.Menu(*build_mic_menu())),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Распознать файл…", on_transcribe_file),
-            pystray.MenuItem("■ Остановить запись" if meeting["active"] else "Записать встречу",
+            pystray.MenuItem(T("Распознать файл…"), on_transcribe_file),
+            pystray.MenuItem(T("■ Остановить запись") if meeting["active"] else T("Записать встречу"),
                              on_meeting_toggle),
-            pystray.MenuItem("■ Остановить онлайн-встречу" if online["active"] else "Записать онлайн-встречу",
+            pystray.MenuItem(T("■ Остановить онлайн-встречу") if online["active"] else T("Записать онлайн-встречу"),
                              on_online_toggle),
-            pystray.MenuItem("Открыть папку с расшифровками", on_open_meetings),
-            pystray.MenuItem("Открыть папку с журналом", on_open_log),
+            pystray.MenuItem(T("Открыть папку с расшифровками"), on_open_meetings),
+            pystray.MenuItem(T("Открыть папку с журналом"), on_open_log),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Beeps", pystray.Menu(*build_beep_menu())),
-            pystray.MenuItem("Запускать с Windows", on_autostart_toggle,
+            pystray.MenuItem(T("Сигналы"), pystray.Menu(*build_beep_menu())),
+            pystray.MenuItem(T("Запускать с Windows"), on_autostart_toggle,
                              checked=lambda item: autostart_enabled()),
+            pystray.MenuItem(T("Язык"), pystray.Menu(*build_language_menu())),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Открыть настройки (voicebutton.ini)", on_open_settings),
-            pystray.MenuItem("Перезапустить", lambda icon, item: _restart_app(icon)),
-            pystray.MenuItem("О программе…", on_about),
+            pystray.MenuItem(T("Открыть настройки (voicebutton.ini)"), on_open_settings),
+            pystray.MenuItem(T("Перезапустить"), lambda icon, item: _restart_app(icon)),
+            pystray.MenuItem(T("О программе…"), on_about),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(f"Cache: {cache_display}", None, enabled=False),
             pystray.MenuItem(f"Log: {LOG_FILE}", None, enabled=False),
             pystray.MenuItem(f"VoiceButton {APP_VERSION}", None, enabled=False),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Exit", on_exit),
+            pystray.MenuItem(T("Выход"), on_exit),
         ]
         return pystray.Menu(*items)
 
@@ -2981,11 +3239,11 @@ def main():
             except Exception as e:
                 log.warning(f"History menu update failed: {e}")
 
-    tooltip = "VoiceButton — Ready"
+    tooltip = f"VoiceButton — {T('Готов')}"
     if engine.kind == "gigaam":
         tooltip = f"VoiceButton — {engine.describe()} (CPU)"
     elif cpu_nag:
-        tooltip = "VoiceButton — CPU mode (no GPU)"
+        tooltip = f"VoiceButton — {T('Режим CPU (нет GPU)')}"
 
     icon = pystray.Icon(
         "VoiceButton",
@@ -3055,8 +3313,8 @@ if __name__ == "__main__":
             import ctypes
             ctypes.windll.user32.MessageBoxW(
                 0,
-                f"VoiceButton не запустился:\n\n{_fatal}\n\nПолный лог:\n{LOG_FILE}",
-                "VoiceButton — ошибка",
+                T("VoiceButton не запустился:\n\n{err}\n\nПолный лог:\n{log}").format(err=_fatal, log=LOG_FILE),
+                T("VoiceButton — ошибка"),
                 0x10,
             )
         except Exception:
