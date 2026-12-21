@@ -10,7 +10,8 @@ feature extractors. A green build log says nothing about those. This reads the
 CArchive TOC and asserts they are packed.
 
 The variant comes from the file name (*-cpu.exe = CPU release):
-  every build  ctranslate2.dll, onnxruntime core, silero VAD, GigaAM feature extractor
+  every build  ctranslate2.dll, onnxruntime core, silero VAD, GigaAM feature extractor,
+               _portaudiowpatch.*.pyd (WASAPI loopback for the online-meeting capture)
   GPU builds   cublas64_12.dll, cublasLt64_12.dll, cudart64_12.dll
   CPU build    none of the CUDA DLLs (that is what makes it 6x smaller)
 """
@@ -25,6 +26,7 @@ ALWAYS = [
     "onnxruntime_providers_shared.dll",
     "silero_vad_v6.onnx",     # faster-whisper VAD (Whisper path + GigaAM speech_spans)
     "gigaam_v4.onnx",         # onnx-asr feature extractor for GigaAM v3/v4
+    "_portaudiowpatch",       # PyAudioWPatch C extension: static PortAudio with WASAPI loopback (F2)
 ]
 # located by two substrings: distribution metadata of onnx-asr — its __init__
 # reads the version through importlib.metadata at import time

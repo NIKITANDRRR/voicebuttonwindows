@@ -64,7 +64,7 @@ TERM_FIXES = {
 LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton.log")
 LOG_MAX_BYTES = 1_048_576  # 1 MB per file
 LOG_BACKUP_COUNT = 3       # keep last 3 rotated files (4 MB total max)
-APP_VERSION = "1.7.0b2"
+APP_VERSION = "1.7.0b3"
 LOG_TEXTS = False          # write dictation texts into the log (privacy: off by default)
 MEETING_DIR = os.path.join(Path.home(), "Documents", "VoiceButton", "Meetings")
 MEETING_HOTKEY = ""        # meeting record toggle key; empty = tray only
@@ -1383,7 +1383,55 @@ def _read_wav16(path):
     return resample_to(audio, sr, SAMPLE_RATE)
 
 
-def run_selftest(wav_paths, engine_override=None, device_override=None):
+def _loopback_selfcheck(seconds=1.2):
+    """`--selftest --loopback`: open the F2 pair (WASAPI loopback of the default
+    output + default mic in shared mode) for a moment while a soft 440 Hz tone
+    plays, and report the frames each delivered. Proves PyAudioWPatch's .pyd
+    works INSIDE the frozen bundle — the import and both streams are exactly
+    what start_online() does first."""
+    out = {"ok": False}
+    try:
+        import threading
+        import winsound
+        import pyaudiowpatch as pyaudio
+        pa = pyaudio.PyAudio()
+        try:
+            wasapi = next(pa.get_host_api_info_by_index(i) for i in range(pa.get_host_api_count())
+                          if pa.get_host_api_info_by_index(i).get("type") == pyaudio.paWASAPI)
+            out_name = pa.get_device_info_by_index(wasapi["defaultOutputDevice"])["name"]
+            lb = next(d for d in pa.get_loopback_device_info_generator() if out_name in d["name"])
+            mic = pa.get_device_info_by_index(wasapi["defaultInputDevice"])
+            got = {"system": 0, "mic": 0}
+
+            def _cb(key):
+                def cb(data, frames, t, s):
+                    got[key] += frames
+                    return (None, pyaudio.paContinue)
+                return cb
+            threading.Thread(target=lambda: winsound.Beep(440, int(seconds * 1000)), daemon=True).start()
+            s1 = pa.open(format=pyaudio.paInt16, channels=int(lb["maxInputChannels"]),
+                         rate=int(lb["defaultSampleRate"]), input=True,
+                         input_device_index=lb["index"], frames_per_buffer=4800,
+                         stream_callback=_cb("system"))
+            s2 = pa.open(format=pyaudio.paInt16, channels=int(mic["maxInputChannels"]),
+                         rate=int(mic["defaultSampleRate"]), input=True,
+                         input_device_index=mic["index"], frames_per_buffer=4800,
+                         stream_callback=_cb("mic"))
+            s1.start_stream()
+            s2.start_stream()
+            time.sleep(seconds + 0.3)
+            s1.stop_stream(); s1.close()
+            s2.stop_stream(); s2.close()
+            out.update(ok=got["system"] > 0 and got["mic"] > 0, system_frames=got["system"],
+                       mic_frames=got["mic"], loopback_device=lb["name"], mic_device=mic["name"])
+        finally:
+            pa.terminate()
+    except Exception as e:
+        out["error"] = repr(e)
+    return out
+
+
+def run_selftest(wav_paths, engine_override=None, device_override=None, loopback=False):
     """`voicebutton-cpu.exe --selftest [wav...]` — headless engine check.
 
     Loads the engine like startup (no windows, tray, hotkeys or single-instance
@@ -1421,6 +1469,9 @@ def run_selftest(wav_paths, engine_override=None, device_override=None):
             report["results"].append({"file": name, "dur_s": round(len(audio) / SAMPLE_RATE, 2),
                                       "time_s": round(time.time() - t0, 3), "text": text})
         report["ok"] = True
+        if loopback:
+            report["loopback"] = _loopback_selfcheck()
+            report["ok"] = report["ok"] and bool(report["loopback"].get("ok"))
     except Exception as e:
         log.exception("Selftest failed")
         report["error"] = repr(e)
@@ -2835,7 +2886,7 @@ if __name__ == "__main__":
                   for i, d in ((args.index(f), 0), (args.index(f), 1))}
         wavs = [a for i, a in enumerate(args) if not a.startswith("--") and i not in valued]
         sys.exit(run_selftest(wavs, engine_override=_opt("--engine"),
-                              device_override=_opt("--device")))
+                              device_override=_opt("--device"), loopback="--loopback" in args))
     if "--transcribe" in sys.argv:
         _args = sys.argv[1:]
         _out = None
