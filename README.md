@@ -43,7 +43,7 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 - **Beeps on Bluetooth headsets too** — while a hands-free mic is recording the headset mutes its A2DP (music) output; VoiceButton plays its 880/440 Hz beeps into the headset's own hands-free render pin (opened after the capture stream and verified to be flowing), so the beep is heard in call mode as well
 - **Paste that lands** — transcription and Ctrl+V run off the keyboard-hook thread, so the text reaches the target window even while the model is busy
 - **Russian punctuation** — the engine adds commas, periods, and question marks; domain terms (Метраникс, ТФВС, САКВ…) are kept in canonical spelling
-- **System tray app** — no console window; green/red mic icon shows status; microphone, beeps and history live in the tray
+- **System tray app** — no console window; green/red mic icon shows status; microphone, beeps and history live in the tray, and a tray item (**Освободить микрофон**) releases the held mic at once instead of waiting for `keep_open`
 - **Configurable** — hotkeys (tray → **Hotkeys…**: any key or combo like `ctrl+shift+f9`, saved to the ini and rebound live), mic, beeps, paste locale, domain terms (tray menus or `voicebutton.ini`)
 
 ## Download
@@ -108,7 +108,7 @@ and uncomment what you need — the ini wins over code defaults.
 | `CONTINUOUS_HOTKEY` | `"f10"` | Continuous mode toggle |
 | `HISTORY_KEY` | `"f8"` | Paste from history (repeated presses go further back) |
 | `FILE_HOTKEY` | `"f11"` | Record a long dictation into `transcribations\transc_*.tsc` (press again to stop) |
-| `KEEP_OPEN_S` | `0.0` | Seconds to keep the mic stream open after a dictation (0 = close at once). For a Bluetooth hands-free headset set **120**: a cold start takes 2–3 s while the SCO link comes up, so after the timeout every press would wait again; while the stream is open the headset stays in call mode (its A2DP music is muted) and the mic is held |
+| `KEEP_OPEN_S` | `0.0` | Seconds to keep the mic stream open after a dictation (0 = close at once). For a Bluetooth hands-free headset set **120**: a cold start takes 2–3 s while the SCO link comes up, so after the timeout every press would wait again; while the stream is open the headset stays in call mode (its A2DP music is muted) and the mic is held; the tray item **Освободить микрофон** closes the stream at once |
 | `PASTE_LOCALE` | `"auto"` | CF_LOCALE of the pasted text: `auto` = from `LANGUAGE`, `off`, or a language code / numeric LCID |
 | `PASTE_FORMAT` | `"auto"` | `auto` = CF_HTML + text (Word/Outlook proofing language, zero letter-spacing), `text` = plain text |
 | `SOUND_FEEDBACK` | `true` | Master switch for beeps; `beep_start` / `beep_stop` switch them separately |

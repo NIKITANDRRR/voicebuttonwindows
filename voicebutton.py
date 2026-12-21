@@ -2662,6 +2662,23 @@ def main():
                 items.append(pystray.MenuItem(name[:48], _make_ini_switch("audio", "mic", name)))
         return items
 
+    def _release_mic(icon, item):
+        """Tray → «Освободить микрофон»: close the held mic stream right now
+        instead of waiting for [audio] keep_open to expire (a Bluetooth headset
+        goes back to A2DP/music and other apps can use the mic again)."""
+        was_open = stream_ref.get("stream") is not None or beep_out.get("stream") is not None
+        try:
+            if state["mode"] == "file":
+                stop_file_recording("release-mic")
+            elif state["mode"] in ("ptt", "continuous"):
+                stop_and_transcribe()
+                state["mode"] = "idle"
+        except Exception:
+            log.exception("Release mic: stopping the recording failed")
+        close_stream()
+        set_tray(False, "Ready")
+        log.info("Mic released from the tray" if was_open else "Release mic: nothing was open")
+
     def build_menu():
         items = [
             pystray.MenuItem(f"VoiceButton — {engine.describe()} (CPU)", None, enabled=False),
@@ -2679,6 +2696,9 @@ def main():
             items.append(pystray.Menu.SEPARATOR)
         items += [
             pystray.MenuItem("Microphone", pystray.Menu(*build_mic_menu())),
+            pystray.MenuItem("Освободить микрофон", _release_mic,
+                             enabled=lambda item: stream_ref.get("stream") is not None
+                             or beep_out.get("stream") is not None),
             pystray.MenuItem("Hotkeys…", _choose_hotkeys),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Beeps", pystray.Menu(*build_beep_menu())),
