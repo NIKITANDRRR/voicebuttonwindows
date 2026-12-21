@@ -69,7 +69,9 @@ LOG_TEXTS = False          # write dictation texts into the log (privacy: off by
 MEETING_DIR = os.path.join(Path.home(), "Documents", "VoiceButton", "Meetings")
 MEETING_HOTKEY = ""        # meeting record toggle key; empty = tray only
 ONLINE_HOTKEY = ""         # online meeting (system sound + mic) toggle key; empty = tray only
+HELP_HOTKEY = ""           # open the Help window; empty = tray only
 RELEASES_URL = "https://github.com/NIKITANDRRR/voicebuttonwindows/releases"
+DOCS_URL = "https://github.com/NIKITANDRRR/voicebuttonwindows"  # README (RU/EN), setup guides
 # Autostart with Windows = one value under HKCU (no admin needed). The value's
 # presence IS the state, so the tray checkbox has nothing else to keep in sync.
 AUTOSTART_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -130,7 +132,7 @@ def _load_config_file():
     global ENGINE, GIGAAM_MODEL, TERM_FIXES
     global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
     global SOUND_FEEDBACK, OVERLAY_ENABLED, BEEP_START, BEEP_STOP
-    global LOG_TEXTS, MEETING_DIR, MEETING_HOTKEY, ONLINE_HOTKEY
+    global LOG_TEXTS, MEETING_DIR, MEETING_HOTKEY, ONLINE_HOTKEY, HELP_HOTKEY
 
     import configparser
     parser = configparser.ConfigParser()
@@ -163,6 +165,7 @@ def _load_config_file():
     HISTORY_SIZE = parser.getint("hotkeys", "history_size", fallback=HISTORY_SIZE)
     MEETING_HOTKEY = parser.get("hotkeys", "meeting", fallback=MEETING_HOTKEY).strip().lower()
     ONLINE_HOTKEY = parser.get("hotkeys", "online", fallback=ONLINE_HOTKEY).strip().lower()
+    HELP_HOTKEY = parser.get("hotkeys", "help", fallback=HELP_HOTKEY).strip().lower()
 
     SOUND_FEEDBACK = parser.getboolean("feedback", "sound", fallback=SOUND_FEEDBACK)
     # Per-beep switches: default to the master value, so old ini files keep working.
@@ -418,6 +421,63 @@ def _run_with_progress(title, work):
     if result["error"]:
         raise result["error"]
     return result["value"]
+
+
+def _help_blocks(text):
+    """Lightweight markup for the help window -> [(tag, line)].
+    '## x' = section header (bold), '• x' = bullet, blank = spacer, else paragraph."""
+    out = []
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            out.append(("h", line[3:].strip()))
+        elif line.startswith("• "):
+            out.append(("b", line[2:].strip()))
+        elif not line.strip():
+            out.append(("", ""))
+        else:
+            out.append(("p", line))
+    return out
+
+
+def show_text_window(title, text, buttons=(), geometry="760x600", auto_close_ms=None):
+    """Read-only text window with '## header' / '• bullet' markup, extra action
+    buttons on the left and «Закрыть» on the right. Blocking (mainloop) — call
+    it from its own thread, like the F1 window. auto_close_ms is for previews."""
+    import tkinter as tk
+    from tkinter import ttk
+    root = tk.Tk()
+    root.title(title)
+    root.geometry(geometry)
+    root.attributes("-topmost", True)
+    body = tk.Frame(root)
+    body.pack(fill="both", expand=True, padx=14, pady=(12, 6))
+    sb = ttk.Scrollbar(body, orient="vertical")
+    sb.pack(side="right", fill="y")
+    txt = tk.Text(body, wrap="word", relief="flat", bg=body.cget("bg"), padx=6, pady=4,
+                  yscrollcommand=sb.set)
+    txt.pack(fill="both", expand=True)
+    sb.config(command=txt.yview)
+    txt.tag_configure("h", font=("Segoe UI", 11, "bold"), spacing1=10, spacing3=3)
+    txt.tag_configure("b", lmargin1=16, lmargin2=16)
+    txt.insert("end", "\n")  # Tk ignores spacing1 on the first line: give the first header its air
+    for tag, line in _help_blocks(text):
+        if tag == "h":
+            txt.insert("end", line + "\n", "h")
+        elif tag == "b":
+            txt.insert("end", "• " + line + "\n", "b")
+        elif tag == "":
+            txt.insert("end", "\n")
+        else:
+            txt.insert("end", line + "\n")
+    txt.config(state="disabled")
+    bar = tk.Frame(root)
+    bar.pack(fill="x", padx=14, pady=(4, 12))
+    for label, cmd in buttons:
+        ttk.Button(bar, text=label, command=cmd).pack(side="left", padx=(0, 8))
+    ttk.Button(bar, text="Закрыть", command=root.destroy).pack(side="right")
+    if auto_close_ms:
+        root.after(auto_close_ms, root.destroy)
+    root.mainloop()
 
 
 def open_transcribe_window(engine):
@@ -2349,9 +2409,69 @@ def main():
         def _releases():
             import webbrowser
             webbrowser.open(RELEASES_URL)
+        ttk.Button(btns, text="Справка", command=on_help).pack(side="left")
         ttk.Button(btns, text="Страница релизов", command=_releases).pack(side="left")
         ttk.Button(btns, text="Закрыть", command=root.destroy).pack(side="right")
         root.mainloop()
+
+    def on_help(_icon=None, _item=None):
+        threading.Thread(target=_help_window, daemon=True).start()
+
+    def _help_text():
+        # Built from the LIVE config: remapped hotkeys show up as remapped.
+        def _k(key):
+            return key.upper() if key else "из меню трея"
+        beta = " (бета)" if "b" in APP_VERSION.lower() else ""
+        return "\n".join([
+            "## Как пользоваться",
+            f"1. Поставьте курсор туда, куда нужен текст.",
+            f"2. Зажмите {HOTKEY.upper()} и говорите — в углу экрана видна полоска уровня.",
+            "3. Отпустите — текст вставится сам. Буфер обмена при этом сохраняется.",
+            "",
+            "## Горячие клавиши",
+            f"• {HOTKEY.upper()} — удерживать: диктовка",
+            f"• {CONTINUOUS_HOTKEY.upper()} — непрерывный режим (вкл/выкл)",
+            f"• {HISTORY_KEY.upper()} — вставить последнюю диктовку; каждое следующее нажатие — на шаг назад (в истории {HISTORY_SIZE} последних)",
+            f"• Запись встречи — {_k(MEETING_HOTKEY)}",
+            f"• Запись онлайн-встречи — {_k(ONLINE_HOTKEY)}",
+            f"• Справка — {_k(HELP_HOTKEY)}",
+            "",
+            "## Возможности",
+            "• Диктовка в любое окно: текст вставляется в позицию курсора.",
+            "• Непрерывный режим — для длинных фрагментов без удержания клавиши.",
+            "• История последних диктовок — меню History, строка вставляется щелчком.",
+            "• Распознать файл… — wav, mp3, m4a, ogg и другие: текст в окне, «Сохранить» куда нужно.",
+            "• Записать встречу — микрофон в WAV, по остановке текст и JSON с таймкодами.",
+            "• Записать онлайн-встречу — собеседники (системный звук) и вы (микрофон) двумя дорожками; по остановке диалог «Они / Я» с таймкодами. Микрофон берётся в общем режиме, поэтому программа встречи его не теряет.",
+            "• Microphone — выбор микрофона; если выбранного нет, берётся системный.",
+            "• Engine и Model — движок и модель распознавания (перезапуск).",
+            "• Beeps — сигналы начала и окончания записи.",
+            "• Запускать с Windows — галочка в меню, права администратора не нужны.",
+            "",
+            "## Где что лежит",
+            f"• Расшифровки встреч и онлайн-встреч: {MEETING_DIR}",
+            f"• Настройки: {CONFIG_FILE} (открываются из меню; правки применяются после «Перезапустить»)",
+            f"• Журнал: {LOG_FILE}",
+            f"• Модели: {cache_display}",
+            "",
+            "## Если что-то не так",
+            "• Текста нет, в журнале «Audio is SILENT» — не тот микрофон: выберите его в меню Microphone.",
+            "• Вставка не сработала — целевое окно запущено от имени администратора (вне охвата).",
+            "• Фраза обрезалась — не держите длинных пауз внутри диктовки; отпустите и нажмите снова.",
+            "• Всё остальное — журнал: трей → Открыть папку с журналом.",
+            "",
+            "## Настройки (voicebutton.ini)",
+            "Файл рядом с программой; отсутствует — значения по умолчанию. Секции: [model] движок, модель, устройство; [audio] микрофон; [hotkeys] клавиши; [prompt] словарь терминов и замены; [feedback] сигналы и индикатор; [log] журнал; [meetings] папка расшифровок. Пример — voicebutton.ini.example в репозитории.",
+            "",
+            "## О программе",
+            f"VoiceButton {APP_VERSION}{beta} · {engine.describe()} ({device}) · микрофон: {mic_state['name']}",
+        ])
+
+    def _help_window():
+        import webbrowser
+        show_text_window("Справка — VoiceButton", _help_text(),
+                         buttons=[("Папка расшифровок", on_open_meetings),
+                                  ("Документация", lambda: webbrowser.open(DOCS_URL))])
 
     def _foreground_info():
         """pid / exe / title of the window the paste will land in (diagnostics)."""
@@ -2566,6 +2686,9 @@ def main():
     if ONLINE_HOTKEY:
         keyboard.on_press_key(ONLINE_HOTKEY, _safe_hotkey("online", on_online_toggle), suppress=False)
         log.info(f"Online meeting hotkey: {ONLINE_HOTKEY.upper()}")
+    if HELP_HOTKEY:
+        keyboard.on_press_key(HELP_HOTKEY, _safe_hotkey("help", on_help), suppress=False)
+        log.info(f"Help hotkey: {HELP_HOTKEY.upper()}")
 
     log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
              f"{HISTORY_KEY.upper()} pastes history.")
@@ -2812,6 +2935,7 @@ def main():
             pystray.MenuItem(f"{HOTKEY.upper()} hold = talk, {CONTINUOUS_HOTKEY.upper()} = continuous", None, enabled=False),
             pystray.MenuItem(f"{HISTORY_KEY.upper()} = paste from history ({HISTORY_SIZE} last)", None, enabled=False),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Справка", on_help),
         ]
         if history["items"]:
             sub = []

@@ -169,6 +169,12 @@ def test_launch_command_names_this_file():
     assert os.path.abspath(vb.__file__).lower() in cmd.lower()
 
 
+def test_help_blocks_markup():
+    blocks = vb._help_blocks("## Заголовок\n• пункт\n\nобычный текст")
+    assert blocks == [("h", "Заголовок"), ("b", "пункт"), ("", ""), ("p", "обычный текст")]
+    assert vb._help_blocks("") == [("", "")]
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

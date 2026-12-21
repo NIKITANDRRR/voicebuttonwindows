@@ -11,6 +11,10 @@
   расшифровка готова — всплывает уведомление. Записывайте встречи только с согласия участников.
 - **О программе.** Пункт в трее: версия, движок, микрофон, клавиши, все папки (настройки, журнал,
   расшифровки, модели) и ссылка на страницу релизов. Версия показана и в нижней части меню.
+- **Справка.** Пункт в трее (и клавиша по выбору — ini `[hotkeys] help`): одно окно со всем, что умеет
+  программа, — как пользоваться, клавиши (какие настроены на самом деле), возможности, где что лежит,
+  что делать, если что-то не так, и какие есть настройки. Кнопки — открыть папку расшифровок и
+  документацию.
 - **Запускать с Windows.** Галочка в трее: программа стартует вместе с Windows, права
   администратора не нужны. Выключается там же.
 - **Открыть папку с расшифровками.** Папка, куда ложатся тексты встреч и онлайн-встреч, — одним
@@ -60,7 +64,7 @@ Exit) и запустите этот exe; вернуться — запусти�
 
 ## Что проверено
 
-17/17 юнит-тестов. Запись онлайн-встречи прогнана живьём в приложении на этом ПК: старт по
+18/18 юнит-тестов. Запись онлайн-встречи прогнана живьём в приложении на этом ПК: старт по
 клавише, две дорожки (захват системного звука + микрофон в общем режиме), пауза в записи,
 остановка через 25 с — расшифровка за 7 с, дорожки разошлись на 0,07 с
 (`docs/probes/2026-12-21-f2-two-tracks.md`). Сам exe проверен: `verify_bundle` (включая
@@ -86,6 +90,10 @@ Exit) и запустите этот exe; вернуться — запусти�
 - **About.** A tray item with the version, engine, microphone, hotkeys, all folders (settings, log,
   transcripts, models) and a link to the releases page. The version is also shown at the bottom of
   the menu.
+- **Help.** A tray item (and an optional hotkey — ini `[hotkeys] help`): one window with everything the
+  app can do — how to use it, the hotkeys (the ones actually configured), features, where the files
+  are, what to do when something goes wrong, and the settings that exist. Buttons open the transcripts
+  folder and the documentation.
 - **Start with Windows.** A tray checkbox: the app starts with Windows, no administrator rights
   needed. Uncheck it there to turn off.
 - **Open transcripts folder.** The folder where meeting texts land — one click instead of a trip
@@ -132,7 +140,7 @@ locally: close the stable app (tray → Exit) and run this exe; to go back, run 
 
 ## Verified
 
-17/17 unit tests. Online-meeting recording was run live in the app on this PC: start by hotkey, two
+18/18 unit tests. Online-meeting recording was run live in the app on this PC: start by hotkey, two
 tracks (system sound + mic in shared mode), a pause inside, stop after 25 s — transcript in 7 s,
 the tracks aligned within 0.07 s (`docs/probes/2026-12-21-f2-two-tracks.md`). The exe itself is
 checked: `verify_bundle` (including the system-sound capture extension; no CUDA DLLs in the CPU

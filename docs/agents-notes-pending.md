@@ -4,11 +4,14 @@ This is the full text of `AGENTS.md`. The file is protected: writing to
 it needs an approval that chat sessions cannot give (the prompts time out), so changes drafted
 there go here first. Applied over `../AGENTS.md` on 16.12.2026 twice (the evening run included the
 release procedure, the v1.6.0 history and the owner's decisions of that day); the two files are in
-sync — keep them so. To propose a change: edit the text below, say so here, apply it from a session
+sync — keep them so. On 21.12.2026 `AGENTS.md` was edited directly (F2 + tray basics, the beta 3 build facts, the Help
+window) and this mirror was refreshed the same day with ONE pending change: in the Releases history
+`checked by unit tests (17/17)` -> `(18/18)` (the Help-window test came after that sentence was
+written). Apply it from a session where the prompt is visible ("обнови AGENTS.md").
+To propose a change: edit the text below, say so here, apply it from a session
 where the prompt is visible ("обнови AGENTS.md"). Everything below the line is the text of `AGENTS.md`.
 
 ---
-
 # AGENTS.md — VoiceButton
 
 ## Project
@@ -20,6 +23,8 @@ Single-file app: `voicebutton.py`
 Flow: keyboard hook → on F9 press the best mic endpoint is opened (`ensure_stream()`: preferred mic across all its host-API endpoints, ranked WDM-KS → WASAPI → DirectSound → MME; system default found through each host API's `default_input_device`; native sample rate when the device refuses 16 kHz) → on release the mic is released and `_transcribe_worker()` transcribes OFF the hook thread → text to clipboard → `paste_text()` sends Ctrl+V from a worker thread → clipboard restored.
 
 Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): GigaAM-v4 via onnx-asr/onnxruntime (CPU, ru+en, punctuation built in) and Whisper via faster-whisper (CUDA int8_float16 or CPU int8, any language). `resolve_engine()`: ENGINE "auto" → GigaAM on CPU, Whisper on CUDA; an explicit value wins.
+
+Long-form (branch `features/longform`): F1 file transcription (tray «Распознать файл» / `--transcribe` → `transcribe_long()`), F2 online-meeting capture (system sound + own mic → «Они / Я» dialogue), F3 in-person meeting recording. All three transcribe off the UI thread behind `_run_with_progress()`.
 
 ## Docs
 - `SETUP_GUIDE.md` (RU) / `SETUP_GUIDE_EN.md` (EN) — step-by-step setup for users: picking the build, first run, troubleshooting; GPU and driver checks only for the Whisper build. Linked from the README header. Keep wording neutral (no "beginners/newbies" framing), formal "вы"/"you" address.
@@ -34,7 +39,7 @@ Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): Gig
 - `council-framing-2026-12-15.md` is the neutral question put to the council; `council-2026-12-15-architecture.md` holds its verdict and raw answers; `voice-commands-assistant.md` explores command mode (no code)
 - `docs/reports/2026-12-15-audio-devices-audit.md` — can the app start on most computers: endpoint matrix of the home PC, a harness that runs the real `ensure_stream()` against 21 simulated device worlds, ranked risks (mic selection runs inside the keyboard-hook callback; WDM-KS capture is exclusive during a dictation)
 - `docs/habr/fact-pack.md` + `docs/backlog/habr-article.md` — facts, numbers and the plan for the Habr article; the owner writes the text himself by dictation, the agent does not write or edit the prose
-- `docs/releases/` — release notes as published; a new release starts from the previous file (`release_notes_v160.md` = the v1.6.0 body, RU+EN)
+- `docs/releases/` — release notes as published; a new release starts from the previous file (`release_notes_v160.md` = the v1.6.0 body, RU+EN; `release_notes_v170b2.md`, `release_notes_v170b3.md` = the betas)
 - `docs/agents-notes-pending.md` — the same text as this file, kept for sessions that cannot write the protected `AGENTS.md`: a change drafted there is applied from a session where the approval prompt is visible
 
 ## Key Decisions
@@ -56,10 +61,11 @@ Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): Gig
 - **Mic: ranked endpoints, released between dictations** — every endpoint of the preferred mic is tried, ranked WDM-KS > WASAPI > DirectSound > MME (on some machines only WDM-KS capture opens; MME gives error 11). With no ini preference the default input of EACH host API is tried — their device names differ for the same physical mic, so name matching missed the working endpoint. Virtual cables and remap endpoints are skipped. The stream is opened on press and closed after stop: WDM-KS capture is exclusive, and holding it while idle blocked other apps from the headset. A missing preferred mic falls back; no mic at all keeps the app alive with the tooltip "No microphone found". The tray Microphone menu shows one entry per physical mic (endpoints grouped by model string)
 - **Native-rate capture** — built-in HD Audio mics may refuse 16 kHz in every host API; the stream then opens at the device's native rate and `resample_to()` band-limits to 16 kHz (FFT; plain interpolation for huge buffers). `open_input_stream()` is a simpler opener used only by the diagnostic scripts
 - **Frozen restart hygiene** — a restarted one-file exe must not inherit the parent's `_MEI*` environment (it would reuse the parent's extraction dir and PIL/_imaging crashes) and must start with the real cwd; `_restart_app()` strips those variables and relaunches the script or the exe itself
-- **`--selftest` flag** — `voicebutton.exe --selftest [wav...] [--engine gigaam|whisper] [--device cpu|cuda]`: loads the engine like startup without tray/hotkeys/single-instance lock, transcribes, writes `%TEMP%\voicebutton-selftest.json`, exit code 0/1. This is how a frozen build is verified
+- **`--selftest` flag** — `voicebutton.exe --selftest [wav...] [--engine gigaam|whisper] [--device cpu|cuda]`: loads the engine like startup without tray/hotkeys/single-instance lock, transcribes, writes `%TEMP%\voicebutton-selftest.json`, exit code 0/1. This is how a frozen build is verified. `--loopback` additionally opens the F2 pair (WASAPI loopback of the default output + default mic, shared) for ~1.5 s while a soft 440 Hz tone plays and reports the frames each delivered — the proof that PyAudioWPatch's `.pyd` works INSIDE the bundle (beta 3, 21.12.2026)
 - **No administrator rights (owner's decision 16.12.2026)** — everyday use runs as a standard user: the hook and the paste work in ordinary windows; Windows blocks a plain program only from windows that run elevated, and that case is out of scope. Until backlog item B7 lands the shortcut still carries the run-as-admin flag and the docs still say «Run as Administrator» — never reintroduce the requirement
 - **Heavy features live on the branch `features/longform`** — file transcription (F1), online-meeting capture (F2), in-person meeting recording (F3). `main` is the working product: never merge the branch without the owner's word, build releases from `main` only
 - **VAD model** — `silero_vad_v6.onnx` must be included in PyInstaller datas (spec file); used by Whisper's vad_filter AND by GigaAM's speech_spans()
+- **Online-meeting capture (F2) + tray basics (21.12.2026)** — F2: tray «Записать онлайн-встречу» records system sound (WASAPI loopback via `pyaudiowpatch`, imported lazily) and the own mic (WASAPI SHARED, so the meeting app keeps its microphone) as two tracks `online-…-system.wav` / `-mic.wav`, then `interleave_tracks()` + `format_dialogue()` write a timecoded «Они / Я» dialogue into `Documents\VoiceButton\Meetings`. Each track is written by a PortAudio callback and padded to wall time (`_writer`, threshold `rate//4`): the loopback stops delivering when nothing renders and comes back stepped by the pause length — the pad restores the timeline (measured 21.12: fixed ~52 ms latency does not pad; render-resume steps ~2.6 s do). The first F2 start is the first time sounddevice's and pyaudiowpatch's PortAudios run in one process — proven by probe, by a live run of the real `main()` (tracks aligned within 0.07 s across a real idle gap) and in the frozen exe (`--selftest --loopback`, beta 3). Tray basics added the same day: «О программе» (shows `APP_VERSION` — the version used to live only in the log), «Справка» (the help window: module-level `show_text_window()` with `## header` / `• bullet` markup, the text built from the LIVE config by `_help_text()` — hotkeys, features, folders, troubleshooting, ini sections; `[hotkeys] help` is optional), «Открыть папку с расшифровками», «Открыть настройки (voicebutton.ini)», «Перезапустить», «Запускать с Windows» (HKCU `…\Run`, no admin; `launch_command()` / `autostart_enabled()` / `set_autostart()`), and a completion balloon when a meeting/online transcription finishes
 
 ## Build
 ```
@@ -71,8 +77,9 @@ Output: `dist/voicebutton.exe`
 - Workpath is per variant (`build/pyi-cpu`, `build/pyi-gpu`): PyInstaller's incremental cache does not see the env var, so the two analyses must never share a folder
 - A running exe locks only its own file: the CPU build goes through while the tray app runs; for the medium build close the tray app or use `--distpath dist_staging`
 - Requires `.venv` with `nvidia-cublas-cu12==12.4.5.8` + `nvidia-cuda-runtime-cu12==12.4.127` for the medium build (spec raises a clear error otherwise)
-- Verify what got packed: `.venv\Scripts\python.exe scripts/verify_bundle.py dist\voicebutton-cpu.exe dist\voicebutton-medium.exe` (green build log proves nothing). The variant is read from the file name — `*-cpu.exe` must NOT contain CUDA DLLs
-- Then run the frozen build itself: `dist\voicebutton-cpu.exe --selftest` (exit code + `%TEMP%\voicebutton-selftest.json`). Whisper medium on CUDA next to the running tray app fits in 6 GB VRAM (2.7 GB live + 2.7 GB test)
+- The home `.venv` is on the pins since 21.12.2026 (onnxruntime 1.32.0, numpy 2.5.5, pyaudiowpatch 0.2.12.9), so CPU builds can be made at home again; after changing the venv, build with a FRESH workpath (`build/pyi-cpu` of 14.12 was renamed `pyi-cpu.pre-beta3`), never on the stale incremental cache. `--distpath dist_beta3` keeps `dist\` (v1.6.0, the shortcut's target) untouched while the tray app runs
+- Verify what got packed: `.venv\Scripts\python.exe scripts/verify_bundle.py dist\voicebutton-cpu.exe dist\voicebutton-medium.exe` (green build log proves nothing). The variant is read from the file name — `*-cpu.exe` must NOT contain CUDA DLLs. Since 21.12.2026 the list also includes `_portaudiowpatch.*.pyd`; names are not versions — after an environment change read the version strings out of the packed `onnxruntime.dll` (beta 1 shipped ORT 1.26 from a stale cache)
+- Then run the frozen build itself: `dist\voicebutton-cpu.exe --selftest --loopback` (exit code + `%TEMP%\voicebutton-selftest.json`; `--loopback` = the F2 pair). Whisper medium on CUDA next to the running tray app fits in 6 GB VRAM (2.7 GB live + 2.7 GB test)
 - Unit tests (no device needed): `.venv\Scripts\python.exe tests\test_units.py`; benchmarks: `scripts\bench_quality.py record|run`, `scripts\bench_compare.py`; mic check: `scripts\mic_probe.py`
 - Commits and pushes go through `git.exe` (the repo is Windows-native, autocrlf=true): WSL git shows every file as modified (phantom EOL diffs). Releases go through `scripts/release_publish.py` (WSL python3, REST API; `gh` is not logged in): tag on the commit the EXEs were built from → draft → upload with the token from `git.exe credential fill` at runtime (never stored; a 790 MB asset takes ~3 min, 408 → retry) → asset sizes verified against the local files → publish
 
@@ -90,6 +97,7 @@ Output: `dist/voicebutton.exe`
 - Do not send synthetic keys or run the model on the hook thread (see "paste off the hook thread" above)
 - GigaAM must never see pure silence or be cut at short pauses: on silence it invents a word, and with VAD splitting at 1 s a breath at a chunk edge came out as "Okay.". `speech_spans()` splits only at pauses ≥ 3 s (2.5 s inside one utterance is handled cleanly)
 - Never add fuzzy matching to term repair: "артикула" is a valid word form, not a misspelled "артикул". New mishearings go into TERM_FIXES / ini `[prompt] fix` as explicit pairs
+- `pyaudiowpatch` is imported LAZILY inside `start_online()` — the app must start and run without it (it is only needed for the online-meeting capture). Its static PortAudio lives in `_portaudiowpatch.cp312-win_amd64.pyd` next to sounddevice's `libportaudio64bit.dll` (no name clash). requirements pins `pyaudiowpatch==0.2.12.9`; the spec `hiddenimports` adds `'pyaudiowpatch'`; verify_bundle.py must list the `.pyd` (the onnxruntime trap: dynamic loads PyInstaller does not see)
 - `bench_real_1..3.wav` labels in bench_speed.py are shifted by one file (file 1 is 7 s of silence, file 2 holds phrase 1, file 3 the tail of phrase 2 + phrase 3). Fixed-length recording windows let speech slide out of them; `scripts\bench_quality.py record` starts on speech and stops after 1.3 s of silence — use it for new benchmarks
 - Two lines of development existed in December 2026 (`main` and `local`); they were merged on 15.12.2026 with voicebutton.py taken from `local`. Check `git log --graph` before assuming a fix is missing — it may live on the other line
 
@@ -109,6 +117,9 @@ Output: `dist/voicebutton.exe`
 | CONTINUOUS_HOTKEY | f10 | continuous mode toggle |
 | HISTORY_KEY | f8 | paste from history (repeated presses go further back) |
 | HISTORY_SIZE | 10 | dictations kept in memory |
+| MEETING_HOTKEY | (empty) | in-person meeting record toggle key; empty = tray only |
+| ONLINE_HOTKEY | (empty) | online-meeting (system sound + mic) toggle key; empty = tray only |
+| HELP_HOTKEY | (empty) | open the Help window; empty = tray only |
 | SOUND_FEEDBACK | True | master switch for beeps; BEEP_START / BEEP_STOP switch them separately |
 | OVERLAY_ENABLED | True | mic level bar bottom-right while recording |
 | INITIAL_PROMPT | "Привет, как..." | Russian text hint for punctuation (Whisper) |
@@ -130,4 +141,4 @@ Two pre-built EXE variants are distributed via GitHub Releases:
 | voicebutton-cpu.exe | GigaAM-v4 | no GPU | every Windows x64 PC — THE build, recommended for all (100 MB) |
 | voicebutton-medium.exe | Whisper medium | 6 GB+ VRAM | NVIDIA owners who prefer Whisper (~790 MB, CUDA runtime inside) |
 
-Build both via `python build_releases.py` (patches MODEL_SIZE + ENGINE, runs PyInstaller per variant, renames output, restores the source). History: v1.5.0 (15.12.2026) shipped three files including `voicebutton-large.exe`; the owner dropped large the same day — GigaAM-v4 is the main engine everywhere. v1.6.0 (16.12.2026, tag on eb81375) is the merged tree: cpu + medium built from one source with `build_releases.py --distpath dist_staging`, checked by unit tests, `verify_bundle.py` and `--selftest` on both exes (the CUDA path with Whisper tiny via a temporary ini next to the exe); the large asset was removed from v1.5.0 and branch `local` deleted. Before v1.5.0 the released GPU exes were ~100 MB — built before the cuBLAS fix and crashing on the first F9 on machines without the CUDA Toolkit.
+Build both via `python build_releases.py` (patches MODEL_SIZE + ENGINE, runs PyInstaller per variant, renames output, restores the source). History: v1.5.0 (15.12.2026) shipped three files including `voicebutton-large.exe`; the owner dropped large the same day — GigaAM-v4 is the main engine everywhere. v1.6.0 (16.12.2026, tag on eb81375) is the merged tree: cpu + medium built from one source with `build_releases.py --distpath dist_staging`, checked by unit tests, `verify_bundle.py` and `--selftest` on both exes (the CUDA path with Whisper tiny via a temporary ini next to the exe); the large asset was removed from v1.5.0 and branch `local` deleted. Before v1.5.0 the released GPU exes were ~100 MB — built before the cuBLAS fix and crashing on the first F9 on machines without the CUDA Toolkit. v1.7.0 beta 3 (21.12.2026, branch `features/longform`, NOT published yet): F2 + tray basics, built at home in the pinned env, `dist_beta3\voicebutton-cpu.exe` 109 147 424 B, checked by unit tests (18/18), `verify_bundle` (incl. the `.pyd`), the ORT version inside the DLL, and the frozen `--selftest --loopback`; the tray start of this exe and F2 in a real meeting are the owner's hands-on, publishing only after his word.
