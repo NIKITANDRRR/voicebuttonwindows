@@ -298,6 +298,7 @@ def _load_config_file():
     global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
     global SOUND_FEEDBACK, OVERLAY_ENABLED, BEEP_START, BEEP_STOP
     global LOG_TEXTS, MEETING_DIR, MEETING_HOTKEY, ONLINE_HOTKEY, HELP_HOTKEY, UI_LANGUAGE
+    global PASTE_LOCALE, PASTE_FORMAT
 
     import configparser
     parser = configparser.ConfigParser()
@@ -332,6 +333,8 @@ def _load_config_file():
     ONLINE_HOTKEY = parser.get("hotkeys", "online", fallback=ONLINE_HOTKEY).strip().lower()
     HELP_HOTKEY = parser.get("hotkeys", "help", fallback=HELP_HOTKEY).strip().lower()
     _ui = parser.get("ui", "language", fallback=UI_LANGUAGE).strip().lower()
+    PASTE_LOCALE = parser.get("paste", "locale", fallback=PASTE_LOCALE).strip().lower()
+    PASTE_FORMAT = parser.get("paste", "format", fallback=PASTE_FORMAT).strip().lower()
     if _ui in ("auto", "ru", "en"):
         UI_LANGUAGE = _ui
 
@@ -357,6 +360,10 @@ def _load_config_file():
 
     _cache = parser.get("model", "cache_dir", fallback="").strip()
     if _cache:
+        # a relative cache_dir is relative to the ini/exe folder, so the whole
+        # folder (exe + ini + model\) can be moved or handed to another PC
+        if not os.path.isabs(_cache):
+            _cache = os.path.normpath(os.path.join(str(CONFIG_FILE.parent), _cache))
         MODEL_CACHE_DIR = _cache
 
 
@@ -832,6 +839,204 @@ def resolve_engine(device):
 # the CUDA runtime, so Whisper there must stay on CPU. Captured BEFORE the ini
 # is read (the ini may switch engines without changing the build).
 CPU_BUILD = ENGINE == "gigaam"
+
+
+# ── Clipboard: CF_LOCALE + CF_HTML (paste language for Office) ──────────────
+# Office takes the proofing language of pasted text from CF_LOCALE. pyperclip sets
+# only CF_UNICODETEXT, so Windows reports no locale and Outlook tags Russian text as
+# English — every word gets a red squiggle. CF_LOCALE (0x0419 = ru) makes Outlook
+# insert the text as Russian; the optional HTML fragment also pins lang=... and
+# letter-spacing 0. Ported from yakosh-pro's PR #2 (MIT).
+PASTE_LOCALE = "auto"       # CF_LOCALE of the pasted text: auto = from LANGUAGE | off | ru | en | ...
+PASTE_FORMAT = "auto"       # auto = CF_HTML + text | text = plain text only
+
+LCID_BY_LANG = {
+    "ru": 0x0419, "uk": 0x0422, "en": 0x0409, "de": 0x0407, "fr": 0x040C,
+    "es": 0x040A, "it": 0x0410, "pl": 0x0415, "kk": 0x043F, "tr": 0x041F,
+}
+LANG_TAG = {
+    "ru": "ru-RU", "uk": "uk-UA", "en": "en-US", "de": "de-DE", "fr": "fr-FR",
+    "es": "es-ES", "it": "it-IT", "pl": "pl-PL", "kk": "kk-KZ", "tr": "tr-TR",
+}
+
+
+def paste_lcid():
+    """LCID to tag pasted text with, or None to leave the clipboard as-is."""
+    val = (PASTE_LOCALE or "auto").strip().lower()
+    if val in ("", "off", "none", "0"):
+        return None
+    if val == "auto":
+        return LCID_BY_LANG.get((LANGUAGE or "").strip().lower())
+    if val.isdigit():
+        return int(val)
+    return LCID_BY_LANG.get(val)
+
+
+def _open_clipboard(u32):
+    for _ in range(10):
+        if u32.OpenClipboard(None):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def clipboard_set_text(text, lcid=None):
+    """Put text on the clipboard together with CF_LOCALE. False = failed."""
+    if sys.platform != "win32" or not text:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    CF_UNICODETEXT, CF_LOCALE, GMEM_MOVEABLE = 13, 16, 0x0002
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.GlobalAlloc.restype = wintypes.HGLOBAL
+    k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    u32.SetClipboardData.restype = wintypes.HANDLE
+    u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+
+    payload = (text + "\x00").encode("utf-16-le")
+    h_text = k32.GlobalAlloc(GMEM_MOVEABLE, len(payload))
+    if not h_text:
+        return False
+    dst = k32.GlobalLock(h_text)
+    ctypes.memmove(dst, payload, len(payload))
+    k32.GlobalUnlock(h_text)
+
+    h_loc = None
+    if lcid:
+        h_loc = k32.GlobalAlloc(GMEM_MOVEABLE, ctypes.sizeof(wintypes.DWORD))
+        if h_loc:
+            dst = k32.GlobalLock(h_loc)
+            ctypes.cast(dst, ctypes.POINTER(wintypes.DWORD))[0] = lcid
+            k32.GlobalUnlock(h_loc)
+
+    if not _open_clipboard(u32):
+        return False
+    try:
+        u32.EmptyClipboard()
+        ok = bool(u32.SetClipboardData(CF_UNICODETEXT, h_text))
+        if h_loc:
+            u32.SetClipboardData(CF_LOCALE, h_loc)
+        return ok
+    finally:
+        u32.CloseClipboard()
+
+
+def clipboard_get_text():
+    """Text currently on the clipboard (CF_UNICODETEXT), or None if busy/empty."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    CF_UNICODETEXT = 13
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    u32.GetClipboardData.restype = wintypes.HANDLE
+    u32.GetClipboardData.argtypes = [wintypes.UINT]
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    if not _open_clipboard(u32):
+        return None
+    try:
+        h = u32.GetClipboardData(CF_UNICODETEXT)
+        if not h:
+            return None
+        ptr = k32.GlobalLock(wintypes.HGLOBAL(h))
+        if not ptr:
+            return None
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            k32.GlobalUnlock(wintypes.HGLOBAL(h))
+    finally:
+        u32.CloseClipboard()
+
+
+def _html_payload(text, lang_tag):
+    """CF_HTML document that carries ONLY the language and zero letter-spacing."""
+    import html as _html
+    nl = "\r\n"
+    esc = _html.escape(text).replace(nl, "<br>").replace("\n", "<br>")
+    frag = '<span lang="' + lang_tag + '" style="letter-spacing:0.0pt">' + esc + "</span>"
+    doc = ('<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">'
+           "</head><body><!--StartFragment-->" + frag + "<!--EndFragment--></body></html>")
+    head_tpl = ("Version:0.9" + nl + "StartHTML:{sh:010d}" + nl + "EndHTML:{eh:010d}" + nl
+                + "StartFragment:{sf:010d}" + nl + "EndFragment:{ef:010d}" + nl)
+    base = len(head_tpl.format(sh=0, eh=0, sf=0, ef=0).encode("utf-8"))
+    pre = doc.split("<!--StartFragment-->")[0]
+    upto_end = doc.split("<!--EndFragment-->")[0]
+    head = head_tpl.format(
+        sh=base,
+        eh=base + len(doc.encode("utf-8")),
+        sf=base + len(pre.encode("utf-8")) + len("<!--StartFragment-->"),
+        ef=base + len(upto_end.encode("utf-8")),
+    )
+    return (head + doc).encode("utf-8")
+
+
+def clipboard_set_rich(text, lcid=None, fmt="auto"):
+    """Text + CF_LOCALE + HTML fragment. False means: caller should fall back."""
+    if sys.platform != "win32" or (fmt or "auto") == "text" or not text:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    CF_UNICODETEXT, CF_LOCALE, GMEM_MOVEABLE = 13, 16, 0x0002
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.GlobalAlloc.restype = wintypes.HGLOBAL
+    k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    u32.SetClipboardData.restype = wintypes.HANDLE
+    u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    u32.RegisterClipboardFormatW.restype = wintypes.UINT
+    u32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+
+    def _alloc(payload):
+        if payload is None:
+            return None
+        h = k32.GlobalAlloc(GMEM_MOVEABLE, len(payload))
+        if not h:
+            return None
+        dst = k32.GlobalLock(h)
+        ctypes.memmove(dst, payload, len(payload))
+        k32.GlobalUnlock(h)
+        return h
+
+    lang = (LANGUAGE or "ru").strip().lower()
+    h_text = _alloc((text + "\x00").encode("utf-16-le"))
+    h_html = _alloc(_html_payload(text, LANG_TAG.get(lang, "ru-RU")))
+    h_loc = _alloc(lcid.to_bytes(4, "little")) if lcid else None
+
+    if not _open_clipboard(u32):
+        return False
+    try:
+        u32.EmptyClipboard()
+        ok = bool(h_text) and bool(u32.SetClipboardData(CF_UNICODETEXT, h_text))
+        if h_html:
+            cf_html = u32.RegisterClipboardFormatW("HTML Format")
+            u32.SetClipboardData(cf_html, h_html)
+        if h_loc:
+            u32.SetClipboardData(CF_LOCALE, h_loc)
+        return ok
+    finally:
+        u32.CloseClipboard()
+
+
+# ── Microphone names ─────────────────────────────────────
+def _pretty_mic_name(name):
+    """Single-line, human-readable name for the tray menu."""
+    clean = " ".join((name or "").split())        # WDM-KS BT names contain CR/LF
+    if "bthhfenum" in clean.lower():
+        tail = clean.rsplit(";", 1)[-1].strip().strip("()").strip()
+        if tail:
+            return f"Hands-Free ({tail})"
+    return clean
+
 
 _load_config_file()
 _UI = resolve_ui_language()
@@ -2743,11 +2948,22 @@ def main():
         log.info(f"Paste target: {_foreground_info()}")
         saved = None
         try:
-            saved = pyperclip.paste()
+            saved = clipboard_get_text()
+            if saved is None:
+                saved = pyperclip.paste()
         except Exception as e:
             log.warning(f"Clipboard read failed (non-text data?) — will not restore: {e}")
 
-        pyperclip.copy(text)
+        lcid = paste_lcid()
+        try:
+            ok = clipboard_set_rich(text, lcid, PASTE_FORMAT)
+            if not ok:
+                ok = clipboard_set_text(text, lcid)
+        except Exception as e:
+            log.warning(f"Native clipboard set failed: {e}")
+            ok = False
+        if not ok:
+            pyperclip.copy(text)
         time.sleep(0.08)
 
         def _send_and_restore():
@@ -2774,7 +2990,10 @@ def main():
                 if saved is None:
                     log.warning("Clipboard not restored (previous content unreadable) — dictated text stays in the clipboard.")
                 else:
-                    pyperclip.copy(saved)
+                    try:
+                        clipboard_set_text(saved)
+                    except Exception:
+                        pyperclip.copy(saved)
                     log.info("Clipboard restored.")
             except Exception as e:
                 log.warning(f"Clipboard restore failed: {e}")
@@ -3131,8 +3350,8 @@ def main():
             reps.append(lst[0][1])  # best endpoint's name (display + save value)
         reps.sort(key=str.lower)
 
-        items = [pystray.MenuItem(T("Текущий: {name}").format(name=mic_state["name"]), None, enabled=False)]
-        _shown = mic_state["name"] if mic_state["name"] != "System default" else ""
+        items = [pystray.MenuItem(T("Текущий: {name}").format(name=_pretty_mic_name(mic_state["name"])), None, enabled=False)]
+        _shown = _pretty_mic_name(mic_state["name"]) if mic_state["name"] != "System default" else ""
         _default_label = T("Системный по умолчанию — {name}").format(name=_shown) if _shown else T("Системный по умолчанию")
         if mic_state["is_default"]:
             items.append(pystray.MenuItem(_default_label + "  " + T("(текущий)"), None, enabled=False))
@@ -3141,9 +3360,9 @@ def main():
         items.append(pystray.Menu.SEPARATOR)
         for name in reps:
             if name == mic_state["name"] and not mic_state["is_default"]:
-                items.append(pystray.MenuItem(name[:48] + "  " + T("(текущий)"), None, enabled=False))
+                items.append(pystray.MenuItem(_pretty_mic_name(name)[:48] + "  " + T("(текущий)"), None, enabled=False))
             else:
-                items.append(pystray.MenuItem(name[:48], _make_ini_switch("audio", "mic", name)))
+                items.append(pystray.MenuItem(_pretty_mic_name(name)[:48], _make_ini_switch("audio", "mic", name)))
         return items
 
     def build_engine_menu():

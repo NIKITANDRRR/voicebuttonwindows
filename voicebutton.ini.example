@@ -48,6 +48,12 @@
 # beep_stop = true       ; beep when recording stops (440 Hz) — defaults to `sound`
 # overlay = true         ; mic level bar bottom-right while recording
 
+[paste]
+# locale = auto          ; language tag of pasted text: auto (from [model] language),
+                         ; off (none), ru/en/de/... or an LCID number. Fixes Office/Outlook
+                         ; tagging Russian text as English (red squiggles).
+# format = auto          ; auto = text + HTML (language + no letter-spacing) | text = plain text only
+
 [ui]
 # language = auto        ; interface language: auto (follows the Windows
                          ; display language) / ru / en. Switchable live from

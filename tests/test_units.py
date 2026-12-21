@@ -213,6 +213,30 @@ def test_ui_translation_templates_format():
         vb._UI = saved
 
 
+def test_paste_lcid():
+    saved = (vb.PASTE_LOCALE, vb.LANGUAGE)
+    try:
+        vb.PASTE_LOCALE = "auto"
+        vb.LANGUAGE = "ru"
+        assert vb.paste_lcid() == 0x0419
+        vb.LANGUAGE = "en"
+        assert vb.paste_lcid() == 0x0409
+        vb.PASTE_LOCALE = "off"
+        assert vb.paste_lcid() is None
+        vb.PASTE_LOCALE = "1049"
+        assert vb.paste_lcid() == 1049
+    finally:
+        vb.PASTE_LOCALE, vb.LANGUAGE = saved
+
+
+def test_pretty_mic_name():
+    assert vb._pretty_mic_name("BTHHFENUM\\BthHFEnum\\8&abc&0&1\n\n;(Baseus Bowie H1s)") == \
+        "Hands-Free (Baseus Bowie H1s)"
+    assert vb._pretty_mic_name("  Jabra  Speak 710  ") == "Jabra Speak 710"
+    assert vb._pretty_mic_name("Микрофон (Realtek High Definition Audio)") == \
+        "Микрофон (Realtek High Definition Audio)"
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
