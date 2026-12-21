@@ -303,6 +303,17 @@ Logs auto-rotate: max 1 MB per file, 3 backup files kept (4 MB total).
 
 Found a bug or need help? Open an issue in the repository and attach `voicebutton.log`. The tray menu **"Open log folder"** opens the folder with it.
 
+## Liability and terms of use
+
+The software is provided "as is", without warranty of any kind, including fitness for a
+particular purpose. The authors are not liable for any consequences of its use, including
+conversation recordings.
+
+By using the software — in particular the meeting and online-meeting recording — you confirm
+that you bear full and sole responsibility for complying with the law: you obtain the
+participants' consent yourself and follow the platforms' rules. Whoever uses it is the one who
+answers for it.
+
 ## License
 
 MIT
