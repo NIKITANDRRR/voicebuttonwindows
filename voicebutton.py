@@ -68,6 +68,12 @@ APP_VERSION = "1.7.0b2"
 LOG_TEXTS = False          # write dictation texts into the log (privacy: off by default)
 MEETING_DIR = os.path.join(Path.home(), "Documents", "VoiceButton", "Meetings")
 MEETING_HOTKEY = ""        # meeting record toggle key; empty = tray only
+ONLINE_HOTKEY = ""         # online meeting (system sound + mic) toggle key; empty = tray only
+RELEASES_URL = "https://github.com/NIKITANDRRR/voicebuttonwindows/releases"
+# Autostart with Windows = one value under HKCU (no admin needed). The value's
+# presence IS the state, so the tray checkbox has nothing else to keep in sync.
+AUTOSTART_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_NAME = "VoiceButton"
 
 # Model info — used for VRAM checks and first-run download messages.
 # VRAM includes model weights + inference overhead (beam search, KV cache).
@@ -124,7 +130,7 @@ def _load_config_file():
     global ENGINE, GIGAAM_MODEL, TERM_FIXES
     global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
     global SOUND_FEEDBACK, OVERLAY_ENABLED, BEEP_START, BEEP_STOP
-    global LOG_TEXTS, MEETING_DIR, MEETING_HOTKEY
+    global LOG_TEXTS, MEETING_DIR, MEETING_HOTKEY, ONLINE_HOTKEY
 
     import configparser
     parser = configparser.ConfigParser()
@@ -156,6 +162,7 @@ def _load_config_file():
     HISTORY_KEY = parser.get("hotkeys", "history", fallback=HISTORY_KEY).strip().lower()
     HISTORY_SIZE = parser.getint("hotkeys", "history_size", fallback=HISTORY_SIZE)
     MEETING_HOTKEY = parser.get("hotkeys", "meeting", fallback=MEETING_HOTKEY).strip().lower()
+    ONLINE_HOTKEY = parser.get("hotkeys", "online", fallback=ONLINE_HOTKEY).strip().lower()
 
     SOUND_FEEDBACK = parser.getboolean("feedback", "sound", fallback=SOUND_FEEDBACK)
     # Per-beep switches: default to the master value, so old ini files keep working.
@@ -333,6 +340,31 @@ def transcribe_long(audio, sr, engine, progress=None):
     if progress:
         progress(total, total, "")
     return {"text": _join_utterances(out_text), "segments": segs}
+
+
+def interleave_tracks(remote_segs, local_segs, label_remote="Они", label_local="Я"):
+    """Two per-track segment lists ({start, end, text}, seconds from one shared
+    t0) -> one time-ordered dialogue [{'t', 'who', 'text'}]. This is the F2
+    substitute for diarization: the remote side is whatever played through the
+    speakers (loopback), the local side is the own mic. Empty texts are dropped;
+    the sort is stable, so on equal starts the remote side comes first."""
+    rows = []
+    for segs, who in ((remote_segs, label_remote), (local_segs, label_local)):
+        for s in segs or []:
+            text = (s.get("text") or "").strip()
+            if text:
+                rows.append({"t": float(s.get("start") or 0.0), "who": who, "text": text})
+    rows.sort(key=lambda r: r["t"])
+    return rows
+
+
+def format_dialogue(rows):
+    """[{'t', 'who', 'text'}] -> '[HH:MM:SS] Кто: текст' lines."""
+    lines = []
+    for r in rows:
+        t = int(r["t"])
+        lines.append(f"[{t // 3600:02d}:{t % 3600 // 60:02d}:{t % 60:02d}] {r['who']}: {r['text']}")
+    return "\n".join(lines)
 
 
 def load_audio(path):
@@ -734,6 +766,50 @@ def _save_ini_setting(section, key, value):
         out.append(f"{key} = {value}")
     CONFIG_FILE.write_text("\n".join(out).lstrip() + "\n", encoding="utf-8")
     log.info(f"Config saved: [{section}] {key} = {value} -> {CONFIG_FILE}")
+
+
+def launch_command():
+    """Command line that starts THIS app the way it runs now (for autostart).
+    Frozen: the exe itself. Script: pythonw.exe (no console) + this file."""
+    exe = sys.executable
+    if not getattr(sys, "frozen", False):
+        cand = Path(exe).with_name("pythonw.exe")
+        if cand.exists():
+            exe = str(cand)
+        return subprocess.list2cmdline([exe, os.path.abspath(__file__)])
+    return subprocess.list2cmdline([exe])
+
+
+def autostart_enabled():
+    """True if the Run entry exists and starts THIS app (a moved exe counts as off)."""
+    if sys.platform != "win32":
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY) as k:
+            val, _ = winreg.QueryValueEx(k, AUTOSTART_NAME)
+        return val == launch_command()
+    except OSError:
+        return False
+
+
+def set_autostart(enabled):
+    """Create / remove the per-user Run entry. True = done, False = registry refused."""
+    if sys.platform != "win32":
+        return False
+    import winreg
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY) as k:
+            if enabled:
+                winreg.SetValueEx(k, AUTOSTART_NAME, 0, winreg.REG_SZ, launch_command())
+            else:
+                try:
+                    winreg.DeleteValue(k, AUTOSTART_NAME)
+                except FileNotFoundError:
+                    pass
+        return True
+    except OSError:
+        return False
 
 
 def resolve_mic(pref):
@@ -1475,6 +1551,11 @@ def main():
     stream_ref = {"stream": None}
     # Meeting recording (F3): long capture to a WAV file, transcribed on stop.
     meeting = {"active": False, "frames": [], "wav": None, "path": None, "started": 0.0}
+    # Online meeting (F2): system sound (WASAPI loopback) + own mic (WASAPI
+    # shared, so the meeting app keeps its microphone) as two tracks, each
+    # written to its own WAV, transcribed and interleaved on stop.
+    online = {"active": False, "pa": None, "lb": None, "mic": None,
+              "lb_wav": None, "mic_wav": None, "base": None, "started": 0.0}
     silent_hint = {"at": 0.0}
 
     # ── State ───────────────────────────────────────────────
@@ -1857,6 +1938,13 @@ def main():
             log.exception("Transcription failed — hotkeys kept alive")
             set_tray(False, "Error (see log)")
 
+    def _notify(msg, title="VoiceButton"):
+        # Balloon from the tray. The icon may be missing in a headless run.
+        try:
+            if icon_ref["icon"]:
+                icon_ref["icon"].notify(msg, title)
+        except Exception:
+            pass
     def _save_meeting_text(path, result):
         txt = Path(path).with_suffix(".txt")
         txt.write_text(result["text"] or "", encoding="utf-8")
@@ -1879,6 +1967,7 @@ def main():
             _save_meeting_text(Path(wav), result)
             set_tray(False, "Ready")
             log.info(f"Meeting done: {len(result['text'])} chars")
+            _notify("Встреча распознана — текст в папке Meetings (трей → Открыть папку с расшифровками)")
         except Exception:
             log.exception("Meeting transcription failed")
             set_tray(False, "Error (see log)")
@@ -1886,6 +1975,9 @@ def main():
     def start_meeting():
         if recording["active"]:
             log.warning("Cannot start a meeting while a dictation is in progress")
+            return False
+        if online["active"]:
+            log.warning("Cannot start a meeting recording while an online meeting is being recorded")
             return False
         if not ensure_stream():
             return False
@@ -1932,6 +2024,198 @@ def main():
         else:
             start_meeting()
 
+    def start_online():
+        """F2: record system sound + own mic as two tracks. Everything is opened
+        here and released on stop. The mic goes through WASAPI in SHARED mode
+        (not the exclusive WDM-KS endpoint F9 uses), so the meeting app keeps
+        its microphone. Never raises: False + tray/log/balloon on failure."""
+        if recording["active"] or meeting["active"]:
+            log.warning("Cannot start an online meeting during a dictation / meeting recording")
+            return False
+        try:
+            import pyaudiowpatch as pyaudio
+        except Exception as e:
+            log.error(f"Online meeting needs PyAudioWPatch (pip install pyaudiowpatch): {e}")
+            _notify("Захват системного звука недоступен: нет библиотеки PyAudioWPatch")
+            return False
+        pa, lb_s, mic_s, lb_wf, mic_wf = None, None, None, None, None
+        try:
+            pa = pyaudio.PyAudio()
+            wasapi = next((pa.get_host_api_info_by_index(i) for i in range(pa.get_host_api_count())
+                           if pa.get_host_api_info_by_index(i).get("type") == pyaudio.paWASAPI), None)
+            if wasapi is None or wasapi.get("defaultOutputDevice") is None:
+                raise RuntimeError("WASAPI default output not found")
+            out_name = pa.get_device_info_by_index(wasapi["defaultOutputDevice"])["name"]
+            lb_dev = next((d for d in pa.get_loopback_device_info_generator()
+                           if out_name in d["name"] or d["name"] in out_name), None)
+            if lb_dev is None:
+                lb_dev = next(pa.get_loopback_device_info_generator(), None)
+            if lb_dev is None:
+                raise RuntimeError("WASAPI loopback device not found")
+            # own mic: the preferred one (ini [audio] mic) among WASAPI inputs, else the default input
+            mic_idx = wasapi.get("defaultInputDevice")
+            if MIC_DEVICE and isinstance(MIC_DEVICE, str):
+                pl = MIC_DEVICE.strip().lower()
+                for i in range(pa.get_device_count()):
+                    d = pa.get_device_info_by_index(i)
+                    if (d.get("hostApi") == wasapi["index"] and d.get("maxInputChannels", 0) > 0
+                            and pl in (d.get("name") or "").lower()):
+                        mic_idx = i
+                        break
+            if mic_idx is None or mic_idx < 0:
+                raise RuntimeError("WASAPI default input (microphone) not found")
+            mic_dev = pa.get_device_info_by_index(mic_idx)
+            lb_rate, lb_ch = int(lb_dev["defaultSampleRate"]), int(lb_dev["maxInputChannels"])
+            mic_rate, mic_ch = int(mic_dev["defaultSampleRate"]), int(mic_dev["maxInputChannels"])
+            d = Path(MEETING_DIR)
+            d.mkdir(parents=True, exist_ok=True)
+            import wave as _wave
+            base = d / f"online-{time.strftime('%Y%m%d-%H%M%S')}"
+            lb_wf = _wave.open(str(base) + "-system.wav", "wb")
+            mic_wf = _wave.open(str(base) + "-mic.wav", "wb")
+            for wf, rate in ((lb_wf, lb_rate), (mic_wf, mic_rate)):
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(rate)
+
+            def _writer(channels, wf, rate, t0):
+                # PortAudio callback thread: cheap math only. Each WAV follows
+                # WALL time — a loopback that delivers no frames while nothing
+                # plays is padded with silence, so the two tracks stay aligned.
+                written = 0
+
+                def _cb(in_data, frame_count, time_info, status):
+                    nonlocal written
+                    try:
+                        x = np.frombuffer(in_data, dtype=np.int16)
+                        if channels > 1:
+                            x = x.reshape(-1, channels).mean(axis=1)
+                        gap = int((time.time() - t0) * rate) - written - frame_count
+                        if gap > rate // 4:
+                            wf.writeframes(np.zeros(gap, dtype=np.int16).tobytes())
+                            written += gap
+                        wf.writeframes(x.astype(np.int16).tobytes())
+                        written += frame_count
+                    except Exception:
+                        pass
+                    return (None, pyaudio.paContinue)
+                return _cb
+            t0 = time.time()
+            lb_s = pa.open(format=pyaudio.paInt16, channels=lb_ch, rate=lb_rate, input=True,
+                           input_device_index=lb_dev["index"], frames_per_buffer=max(1, int(lb_rate * 0.1)),
+                           stream_callback=_writer(lb_ch, lb_wf, lb_rate, t0))
+            mic_s = pa.open(format=pyaudio.paInt16, channels=mic_ch, rate=mic_rate, input=True,
+                            input_device_index=mic_idx, frames_per_buffer=max(1, int(mic_rate * 0.1)),
+                            stream_callback=_writer(mic_ch, mic_wf, mic_rate, t0))
+            lb_s.start_stream()
+            mic_s.start_stream()
+        except Exception as e:
+            log.exception(f"Online meeting start failed: {e}")
+            for s in (lb_s, mic_s):
+                if s is not None:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+            for wf in (lb_wf, mic_wf):
+                if wf is not None:
+                    try:
+                        wf.close()
+                    except Exception:
+                        pass
+            if pa is not None:
+                try:
+                    pa.terminate()
+                except Exception:
+                    pass
+            _notify(f"Не удалось начать онлайн-встречу: {e}")
+            return False
+        online.update(active=True, pa=pa, lb=lb_s, mic=mic_s, lb_wav=lb_wf, mic_wav=mic_wf,
+                      base=str(base), started=t0)
+        play_beep(880, 0.10)
+        set_tray(True, "● Online meeting…")
+        log.info(f"Online meeting started: system sound '{lb_dev['name']}' @ {lb_rate} Hz, "
+                 f"mic '{mic_dev['name']}' @ {mic_rate} Hz (WASAPI shared) -> {base}-system/-mic.wav")
+        update_history_menu()
+        return True
+
+    def _close_online():
+        online["active"] = False
+        for k in ("lb", "mic"):
+            s = online.get(k)
+            online[k] = None
+            if s is not None:
+                try:
+                    s.stop_stream()
+                    s.close()
+                except Exception:
+                    pass
+        for k in ("lb_wav", "mic_wav"):
+            wf = online.get(k)
+            online[k] = None
+            if wf is not None:
+                try:
+                    wf.close()
+                except Exception:
+                    pass
+        pa = online.get("pa")
+        online["pa"] = None
+        if pa is not None:
+            try:
+                pa.terminate()
+            except Exception:
+                pass
+
+    def stop_online():
+        if not online["active"]:
+            return
+        _close_online()
+        set_tray(False, "Transcribing online meeting…")
+        log.info(f"Online meeting stopped: {online['base']}-system/-mic.wav "
+                 f"({time.time() - online['started']:.0f}s)")
+        update_history_menu()
+        threading.Thread(target=_online_worker, daemon=True).start()
+
+    def on_online_toggle(_icon=None, _item=None):
+        if online["active"]:
+            stop_online()
+        else:
+            start_online()
+
+    def _online_worker():
+        try:
+            base = online.get("base")
+            if not base or not Path(base + "-system.wav").exists():
+                set_tray(False, "Ready")
+                return
+            tracks = {}
+
+            def _work(prog):
+                for key, suffix, who in (("remote", "-system.wav", "Они"), ("local", "-mic.wav", "Я")):
+                    audio, sr = load_audio(base + suffix)
+                    offset = 0.0 if key == "remote" else 0.5
+
+                    def cb(done, total, msg="", _o=offset, _w=who):
+                        prog(_o + 0.5 * done / max(total, 1), 1.0, f"{_w}: {msg}" if msg else _w)
+                    tracks[key] = transcribe_long(audio, sr, engine, cb)
+                return tracks
+            tracks = _run_with_progress("VoiceButton — распознавание онлайн-встречи", _work)
+            rows = interleave_tracks(tracks["remote"]["segments"], tracks["local"]["segments"])
+            text = format_dialogue(rows)
+            Path(base + ".txt").write_text(text, encoding="utf-8")
+            Path(base + ".json").write_text(json.dumps(
+                {"file": base + "-system.wav", "text": text, "dialogue": rows,
+                 "remote": tracks["remote"]["segments"], "local": tracks["local"]["segments"]},
+                ensure_ascii=False, indent=1), encoding="utf-8")
+            set_tray(False, "Ready")
+            log.info(f"Online meeting done: {len(rows)} lines -> {base}.txt")
+            _notify("Речь не найдена" if not rows else
+                    f"Онлайн-встреча распознана: {len(rows)} реплик — текст в папке Meetings")
+        except Exception:
+            log.exception("Online meeting transcription failed")
+            set_tray(False, "Error (see log)")
+            _notify("Распознавание онлайн-встречи не удалось — подробности в журнале")
+
     def on_transcribe_file(_icon=None, _item=None):
         open_transcribe_window(engine)
 
@@ -1940,6 +2224,83 @@ def main():
             os.startfile(os.path.dirname(LOG_FILE))
         except Exception as e:
             log.error(f"Could not open log folder: {e}")
+
+    def on_open_meetings(_icon=None, _item=None):
+        # Where the meeting / online-meeting transcripts land — without this
+        # item a finished recording was only findable through the log.
+        try:
+            Path(MEETING_DIR).mkdir(parents=True, exist_ok=True)
+            os.startfile(MEETING_DIR)
+        except Exception as e:
+            log.error(f"Could not open meetings folder: {e}")
+
+    def on_open_settings(_icon=None, _item=None):
+        # voicebutton.ini in the default editor; created (with a header) on
+        # first use so the item never dead-ends. Edits apply after a restart:
+        # tray → Перезапустить.
+        try:
+            if not CONFIG_FILE.exists():
+                CONFIG_FILE.write_text(
+                    "; VoiceButton — настройки этой машины (пример: voicebutton.ini.example).\n"
+                    "; Удалите файл, чтобы вернуть значения по умолчанию.\n"
+                    "; Правки действуют после перезапуска: трей → Перезапустить.\n",
+                    encoding="utf-8")
+                log.info(f"Created empty config: {CONFIG_FILE}")
+            os.startfile(CONFIG_FILE)
+        except Exception as e:
+            log.error(f"Could not open settings: {e}")
+
+    def on_autostart_toggle(_icon=None, _item=None):
+        want = not autostart_enabled()
+        ok = set_autostart(want)
+        log.info(f"Autostart -> {'on' if want else 'off'}: {'ok' if ok else 'FAILED'}")
+        if not ok:
+            _notify("Не удалось изменить автозапуск (запись в реестр недоступна)")
+        update_history_menu()
+
+    def on_about(_icon=None, _item=None):
+        threading.Thread(target=_about_window, daemon=True).start()
+
+    def _about_window():
+        # Version + what the app runs with + where its files are. Tk in its own
+        # thread, like the F1 window: the tray thread must not block.
+        import tkinter as tk
+        from tkinter import ttk
+        meet = "клавиша " + MEETING_HOTKEY.upper() if MEETING_HOTKEY else "только из трея"
+        onet = "клавиша " + ONLINE_HOTKEY.upper() if ONLINE_HOTKEY else "только из трея"
+        info = (
+            "Голосовой ввод: держите клавишу, говорите, отпустите — текст вставится в окно.\n\n"
+            f"Движок: {engine.describe()} ({device})\n"
+            f"Микрофон: {mic_state['name']}\n"
+            f"Клавиши: {HOTKEY.upper()} — говорить (удерживать), {CONTINUOUS_HOTKEY.upper()} — непрерывный режим,\n"
+            f"          {HISTORY_KEY.upper()} — вставить из истории\n"
+            f"Встреча: {meet} · онлайн-встреча: {onet}\n"
+            f"Запуск с Windows: {'да' if autostart_enabled() else 'нет'} (переключается в меню трея)\n\n"
+            f"Настройки: {CONFIG_FILE}\n"
+            f"Журнал: {LOG_FILE}\n"
+            f"Расшифровки встреч: {MEETING_DIR}\n"
+            f"Модели: {cache_display}")
+        root = tk.Tk()
+        root.title("О программе — VoiceButton")
+        root.geometry("620x420")
+        root.attributes("-topmost", True)
+        body = tk.Frame(root)
+        body.pack(fill="both", expand=True, padx=16, pady=(14, 8))
+        tk.Label(body, text=f"VoiceButton {APP_VERSION}",
+                 font=("Segoe UI", 14, "bold")).pack(anchor="w")
+        txt = tk.Text(body, wrap="word", height=13, relief="flat", bg=body.cget("bg"))
+        txt.pack(fill="both", expand=True, pady=(6, 0))
+        txt.insert("1.0", info)
+        txt.config(state="disabled")
+        btns = tk.Frame(root)
+        btns.pack(fill="x", padx=16, pady=(4, 12))
+
+        def _releases():
+            import webbrowser
+            webbrowser.open(RELEASES_URL)
+        ttk.Button(btns, text="Страница релизов", command=_releases).pack(side="left")
+        ttk.Button(btns, text="Закрыть", command=root.destroy).pack(side="right")
+        root.mainloop()
 
     def _foreground_info():
         """pid / exe / title of the window the paste will land in (diagnostics)."""
@@ -2094,15 +2455,15 @@ def main():
             # speech rms ~0.05-0.15 -> scale x8 so normal voice fills the bar
             lvl = min(1.0, overlay["level"] * 8.0)
             w = int(W * lvl)
-            if meeting["active"]:
-                _el = int(time.time() - meeting["started"])
+            if meeting["active"] or online["active"]:
+                _el = int(time.time() - (meeting["started"] if meeting["active"] else online["started"]))
                 canvas.itemconfigure(txt, text=f"● REC  {_el // 60:02d}:{_el % 60:02d}")
                 canvas.coords(bar, 0, 0, 0, H)
             else:
                 canvas.itemconfigure(txt, text="")
                 canvas.coords(bar, 0, 0, w, H)
                 canvas.itemconfigure(bar, fill="#f85149" if lvl >= 0.98 else "#39d353")
-            visible = overlay["visible"] or meeting["active"]
+            visible = overlay["visible"] or meeting["active"] or online["active"]
             if visible and not shown["v"]:
                 root.deiconify()
                 root.attributes("-topmost", True)
@@ -2151,6 +2512,9 @@ def main():
     if MEETING_HOTKEY:
         keyboard.on_press_key(MEETING_HOTKEY, _safe_hotkey("meeting", on_meeting_toggle), suppress=False)
         log.info(f"Meeting hotkey: {MEETING_HOTKEY.upper()}")
+    if ONLINE_HOTKEY:
+        keyboard.on_press_key(ONLINE_HOTKEY, _safe_hotkey("online", on_online_toggle), suppress=False)
+        log.info(f"Online meeting hotkey: {ONLINE_HOTKEY.upper()}")
 
     log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
              f"{HISTORY_KEY.upper()} pastes history.")
@@ -2177,6 +2541,9 @@ def main():
                     pass
             meeting["wav"] = None
             log.info(f"Meeting recording saved (transcription skipped on exit): {meeting['path']}")
+        if online["active"]:
+            _close_online()
+            log.info(f"Online meeting saved (transcription skipped on exit): {online['base']}")
         keyboard.unhook_all()
         icon.stop()
 
@@ -2411,12 +2778,22 @@ def main():
             pystray.MenuItem("Распознать файл…", on_transcribe_file),
             pystray.MenuItem("■ Остановить запись" if meeting["active"] else "Записать встречу",
                              on_meeting_toggle),
+            pystray.MenuItem("■ Остановить онлайн-встречу" if online["active"] else "Записать онлайн-встречу",
+                             on_online_toggle),
+            pystray.MenuItem("Открыть папку с расшифровками", on_open_meetings),
             pystray.MenuItem("Открыть папку с журналом", on_open_log),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Beeps", pystray.Menu(*build_beep_menu())),
+            pystray.MenuItem("Запускать с Windows", on_autostart_toggle,
+                             checked=lambda item: autostart_enabled()),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Открыть настройки (voicebutton.ini)", on_open_settings),
+            pystray.MenuItem("Перезапустить", lambda icon, item: _restart_app(icon)),
+            pystray.MenuItem("О программе…", on_about),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(f"Cache: {cache_display}", None, enabled=False),
             pystray.MenuItem(f"Log: {LOG_FILE}", None, enabled=False),
+            pystray.MenuItem(f"VoiceButton {APP_VERSION}", None, enabled=False),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Exit", on_exit),
         ]

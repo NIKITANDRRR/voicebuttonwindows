@@ -138,6 +138,37 @@ def test_transcribe_long_splits_long_spans():
     assert r["segments"] and r["text"]
 
 
+def test_interleave_tracks_orders_by_time_and_labels_sides():
+    remote = [{"start": 4.0, "end": 6.0, "text": "Привет"},
+              {"start": 0.0, "end": 1.5, "text": "Добрый день."}]
+    local = [{"start": 1.6, "end": 3.0, "text": "Здравствуйте."},
+             {"start": 6.2, "end": 7.0, "text": "   "}]  # blank text is dropped
+    rows = vb.interleave_tracks(remote, local)
+    assert [(r["who"], r["text"]) for r in rows] == [
+        ("Они", "Добрый день."), ("Я", "Здравствуйте."), ("Они", "Привет")]
+
+
+def test_interleave_tracks_empty_and_ties():
+    assert vb.interleave_tracks([], []) == []
+    assert vb.interleave_tracks(None, [{"start": 0, "text": ""}]) == []
+    # stable sort: on equal starts the remote side comes first
+    rows = vb.interleave_tracks([{"start": 2.0, "text": "а"}], [{"start": 2.0, "text": "б"}])
+    assert [r["who"] for r in rows] == ["Они", "Я"]
+
+
+def test_format_dialogue_timecodes():
+    rows = [{"t": 0.5, "who": "Они", "text": "Начали."}, {"t": 3723.9, "who": "Я", "text": "Да."}]
+    assert vb.format_dialogue(rows) == "[00:00:00] Они: Начали.\n[01:02:03] Я: Да."
+    assert vb.format_dialogue([]) == ""
+
+
+def test_launch_command_names_this_file():
+    import os
+    cmd = vb.launch_command()
+    assert "python" in cmd.lower()
+    assert os.path.abspath(vb.__file__).lower() in cmd.lower()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

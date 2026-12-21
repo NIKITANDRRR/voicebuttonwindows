@@ -64,6 +64,9 @@ a = Analysis(
         'faster_whisper',
         'onnx_asr',
         'onnxruntime',
+        # imported lazily inside start_online(); its static PortAudio lives in
+        # _portaudiowpatch.*.pyd (next to sounddevice's libportaudio64bit.dll)
+        'pyaudiowpatch',
         'huggingface_hub',
         'keyboard',
         'sounddevice',

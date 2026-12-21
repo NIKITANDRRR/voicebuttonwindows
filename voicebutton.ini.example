@@ -29,6 +29,7 @@
 # history = f8           ; paste from history (each press goes one step back)
 # history_size = 10      ; number of recent dictations kept
 # meeting =              ; meeting record start/stop (empty = from the tray only)
+# online =               ; online meeting (system sound + your mic) start/stop (empty = from the tray only)
 
 [prompt]
 # Punctuation sample + terms are combined into Whisper's initial prompt (~224 tokens).

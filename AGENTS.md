@@ -10,6 +10,8 @@ Flow: keyboard hook → on F9 press the best mic endpoint is opened (`ensure_str
 
 Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): GigaAM-v4 via onnx-asr/onnxruntime (CPU, ru+en, punctuation built in) and Whisper via faster-whisper (CUDA int8_float16 or CPU int8, any language). `resolve_engine()`: ENGINE "auto" → GigaAM on CPU, Whisper on CUDA; an explicit value wins.
 
+Long-form (branch `features/longform`): F1 file transcription (tray «Распознать файл» / `--transcribe` → `transcribe_long()`), F2 online-meeting capture (system sound + own mic → «Они / Я» dialogue), F3 in-person meeting recording. All three transcribe off the UI thread behind `_run_with_progress()`.
+
 ## Docs
 - `SETUP_GUIDE.md` (RU) / `SETUP_GUIDE_EN.md` (EN) — step-by-step setup for users: picking the build, first run, troubleshooting; GPU and driver checks only for the Whisper build. Linked from the README header. Keep wording neutral (no "beginners/newbies" framing), formal "вы"/"you" address.
 - `docs/specs/cpu-dictation-quality.md` — why the GigaAM engine exists: bench numbers, sources, decisions.
@@ -49,6 +51,7 @@ Engines (`WhisperEngine` / `GigaAMEngine`, same `transcribe(audio) -> str`): Gig
 - **No administrator rights (owner's decision 16.12.2026)** — everyday use runs as a standard user: the hook and the paste work in ordinary windows; Windows blocks a plain program only from windows that run elevated, and that case is out of scope. Until backlog item B7 lands the shortcut still carries the run-as-admin flag and the docs still say «Run as Administrator» — never reintroduce the requirement
 - **Heavy features live on the branch `features/longform`** — file transcription (F1), online-meeting capture (F2), in-person meeting recording (F3). `main` is the working product: never merge the branch without the owner's word, build releases from `main` only
 - **VAD model** — `silero_vad_v6.onnx` must be included in PyInstaller datas (spec file); used by Whisper's vad_filter AND by GigaAM's speech_spans()
+- **Online-meeting capture (F2) + tray basics (21.12.2026)** — F2: tray «Записать онлайн-встречу» records system sound (WASAPI loopback via `pyaudiowpatch`, imported lazily) and the own mic (WASAPI SHARED, so the meeting app keeps its microphone) as two tracks `online-…-system.wav` / `-mic.wav`, then `interleave_tracks()` + `format_dialogue()` write a timecoded «Они / Я» dialogue into `Documents\VoiceButton\Meetings`. Each track is written by a PortAudio callback and padded to wall time (`_writer`, threshold `rate//4`): the loopback stops delivering when nothing renders and comes back stepped by the pause length — the pad restores the timeline (measured 21.12: fixed ~52 ms latency does not pad; render-resume steps ~2.6 s do). The first F2 start is the first time sounddevice's and pyaudiowpatch's PortAudios run in one process — proven by probe, not yet in the frozen exe. Tray basics added the same day: «О программе» (shows `APP_VERSION` — the version used to live only in the log), «Открыть папку с расшифровками», «Открыть настройки (voicebutton.ini)», «Перезапустить», «Запускать с Windows» (HKCU `…\Run`, no admin; `launch_command()` / `autostart_enabled()` / `set_autostart()`), and a completion balloon when a meeting/online transcription finishes
 
 ## Build
 ```
@@ -79,6 +82,7 @@ Output: `dist/voicebutton.exe`
 - Do not send synthetic keys or run the model on the hook thread (see "paste off the hook thread" above)
 - GigaAM must never see pure silence or be cut at short pauses: on silence it invents a word, and with VAD splitting at 1 s a breath at a chunk edge came out as "Okay.". `speech_spans()` splits only at pauses ≥ 3 s (2.5 s inside one utterance is handled cleanly)
 - Never add fuzzy matching to term repair: "артикула" is a valid word form, not a misspelled "артикул". New mishearings go into TERM_FIXES / ini `[prompt] fix` as explicit pairs
+- `pyaudiowpatch` is imported LAZILY inside `start_online()` — the app must start and run without it (it is only needed for the online-meeting capture). Its static PortAudio lives in `_portaudiowpatch.cp312-win_amd64.pyd` next to sounddevice's `libportaudio64bit.dll` (no name clash). requirements pins `pyaudiowpatch==0.2.12.9`; the spec `hiddenimports` adds `'pyaudiowpatch'`; verify_bundle.py must list the `.pyd` (the onnxruntime trap: dynamic loads PyInstaller does not see)
 - `bench_real_1..3.wav` labels in bench_speed.py are shifted by one file (file 1 is 7 s of silence, file 2 holds phrase 1, file 3 the tail of phrase 2 + phrase 3). Fixed-length recording windows let speech slide out of them; `scripts\bench_quality.py record` starts on speech and stops after 1.3 s of silence — use it for new benchmarks
 - Two lines of development existed in December 2026 (`main` and `local`); they were merged on 15.12.2026 with voicebutton.py taken from `local`. Check `git log --graph` before assuming a fix is missing — it may live on the other line
 
@@ -98,6 +102,8 @@ Output: `dist/voicebutton.exe`
 | CONTINUOUS_HOTKEY | f10 | continuous mode toggle |
 | HISTORY_KEY | f8 | paste from history (repeated presses go further back) |
 | HISTORY_SIZE | 10 | dictations kept in memory |
+| MEETING_HOTKEY | (empty) | in-person meeting record toggle key; empty = tray only |
+| ONLINE_HOTKEY | (empty) | online-meeting (system sound + mic) toggle key; empty = tray only |
 | SOUND_FEEDBACK | True | master switch for beeps; BEEP_START / BEEP_STOP switch them separately |
 | OVERLAY_ENABLED | True | mic level bar bottom-right while recording |
 | INITIAL_PROMPT | "Привет, как..." | Russian text hint for punctuation (Whisper) |

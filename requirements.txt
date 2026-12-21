@@ -16,3 +16,6 @@ onnx-asr[cpu]>=0.13
 # Pinned to the versions the stable build bundles (CPU engine speed: ORT 1.26 was 2-3x slower)
 onnxruntime==1.32.0
 numpy==2.5.5
+# Online meeting capture (system sound): WASAPI loopback needs the patched
+# PortAudio; sounddevice's stock one has no loopback devices.
+pyaudiowpatch==0.2.12.9
