@@ -31,6 +31,14 @@
 
 Остальное — как в beta 2 (см. ниже).
 
+## Юридически о записи разговоров
+
+Запись встреч и онлайн-встреч регулируется законом. Прежде чем записывать, получите согласие
+всех участников (в России — в том числе 152-ФЗ «О персональных данных»: голос — персональные
+данные) и соблюдайте правила платформы встречи. Программа записывает только по вашему явному
+действию, индикатор «● REC» виден вам (но не собеседникам), записи остаются на вашем компьютере
+и никуда не отправляются. Ответственность за соблюдение закона несёт пользователь.
+
 ## Это бета
 
 Сборка из ветки `features/longform`, а не из `main`. Стабильная v1.6.0 не меняется и остаётся
@@ -113,6 +121,14 @@ Exit) и запустите этот exe; вернуться — запусти�
   all translated; the «Они / Я» meeting dialogue becomes «They / Me» in English.
 
 The rest is as in beta 2 (see below).
+
+## Legal note on recording
+
+Recording meetings and online meetings is regulated by law. Before you record, get the consent of
+all participants (in Russia, this includes 152-FZ «On Personal Data»: a voice is personal data) and
+follow the meeting platform's rules. The app records only on your explicit action, the «● REC»
+indicator is visible to you (not to the other participants), and recordings stay on your computer —
+nothing is sent anywhere. The user is responsible for complying with the law.
 
 ## This is a beta
 

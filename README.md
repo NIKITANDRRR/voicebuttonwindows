@@ -45,14 +45,25 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 - **System tray app** — no console window; green/red mic icon shows status; engine and model switchable from the tray
 - **Configurable** — engine, model, language, hotkeys, mic, beeps (tray menus, no file editing)
 
-## Transcribing files and recording meetings (beta)
+## Two versions
 
-The tray menu has two new items:
+- **Simple (stable v1.6.0)** — dictation only: F9 → speak → text pastes. No conversation recording. Safe to give to anyone.
+- **With conversation recording (beta v1.7.0-beta.3)** — everything above plus file transcription and meeting recording. Available on the [releases page](https://github.com/NIKITANDRRR/voicebuttonwindows/releases), marked **Pre-release**.
+
+### Recording conversations — beta only
+
+The beta adds tray items:
 
 - **"Transcribe file…"** — a window opens: pick a file → transcribe → save the text.
 - **"Record meeting"** — records a meeting from the microphone into a file, then transcribes it. While recording, the item reads **"Stop recording"**.
+- **"Record online meeting"** — records the others (system sound) and you (microphone) as two tracks; on stop, a timecoded «They / Me» dialogue.
 
-Record meetings only with the consent of the participants.
+> **⚠️ Legal.** Recording conversations and meetings is regulated by law. Before you record, you must:
+>
+> - get the **consent of all participants** (in Russia, this includes Federal Law No. 152-FZ «On Personal Data»: a person's voice is personal data);
+> - follow the **meeting platform's rules** (Zoom, Teams and others may forbid external recording).
+>
+> The app never records silently: recording starts only on your explicit action (a button or hotkey) and a «● REC» indicator shows on your screen. Other participants do not see that indicator, so warning them and getting consent is on you. Recordings stay on your computer and are never sent anywhere. The user is responsible for complying with the law.
 
 ## Download
 
