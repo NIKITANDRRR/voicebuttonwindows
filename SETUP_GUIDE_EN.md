@@ -93,6 +93,10 @@ Any microphone works: the app takes the system default input, finds a working wa
 
 A Bluetooth headset lives in the A2DP (music) profile, and its microphone works only in the hands-free (HFP) profile. Moving to it (SCO link) takes 2–3 s the first time — that is the pause before the start beep. While the stream is kept open (`[audio] keep_open` in `voicebutton.ini`; set **120** for a headset) every next dictation starts at once. While the stream is open the headset stays in call mode — its A2DP music is muted and the microphone is held by the app. Beeps are played into the headset's hands-free output while it records: that is the only output a headset plays in call mode.
 
+### Reconnected a Bluetooth headset but the app still records silence
+
+The app re-enumerates audio devices by itself: the next F9 press after the headset is back opens it. If it does not, restart the app (tray → Exit → run the exe again) — a headset that was disconnected when the app started was not in its device list.
+
 ### Windows or antivirus blocks the file
 
 See step 2.

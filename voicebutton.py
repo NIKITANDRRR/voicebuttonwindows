@@ -1713,7 +1713,37 @@ def main():
                     pass
         _close_beep_out()
 
+    def _refresh_audio_devices():
+        """Re-initialise PortAudio so devices that appeared after the app was
+        started (a reconnected Bluetooth headset) get fresh indices.
+
+        PortAudio enumerates devices once, at initialisation. A headset that
+        was disconnected when the app started is not in that list; after it is
+        reconnected the old indices point at devices that are gone, and every
+        open fails with "Invalid device" (-9996) / ERROR_DEVICE_NOT_CONNECTED
+        (0x48F). No stream may be open while PortAudio is re-initialised.
+        """
+        try:
+            if stream_ref.get("stream") is not None or beep_out.get("stream") is not None:
+                close_stream()
+            sd._terminate()
+            sd._initialize()
+            log.info(f"Audio devices refreshed: {len(sd.query_devices())} devices")
+            return True
+        except Exception as e:
+            log.warning(f"Audio device refresh failed: {e}")
+            return False
+
     def ensure_stream():
+        """Open the best mic; if every candidate fails, re-enumerate the audio
+        devices once (a headset reconnected after start) and try again."""
+        if _ensure_stream_once():
+            return True
+        if _refresh_audio_devices():
+            return _ensure_stream_once()
+        return False
+
+    def _ensure_stream_once():
         """(Re)open the input stream on the best mic available RIGHT NOW.
 
         Called before each recording start only (the stream is released after
