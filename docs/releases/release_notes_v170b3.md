@@ -37,7 +37,9 @@
 всех участников (в России — в том числе 152-ФЗ «О персональных данных»: голос — персональные
 данные) и соблюдайте правила платформы встречи. Программа записывает только по вашему явному
 действию, индикатор «● REC» виден вам (но не собеседникам), записи остаются на вашем компьютере
-и никуда не отправляются. Ответственность за соблюдение закона несёт пользователь.
+и никуда не отправляются. Ответственность за соблюдение закона несёт только пользователь;
+авторы и распространители не несут никакой ответственности за использование программы
+(программа «как есть», без гарантий).
 
 ## Это бета
 
@@ -128,7 +130,9 @@ Recording meetings and online meetings is regulated by law. Before you record, g
 all participants (in Russia, this includes 152-FZ «On Personal Data»: a voice is personal data) and
 follow the meeting platform's rules. The app records only on your explicit action, the «● REC»
 indicator is visible to you (not to the other participants), and recordings stay on your computer —
-nothing is sent anywhere. The user is responsible for complying with the law.
+nothing is sent anywhere. Only the user is responsible for complying with the law; the authors
+and distributors bear no responsibility for the use of the software (provided "as is", without
+warranty).
 
 ## This is a beta
 
