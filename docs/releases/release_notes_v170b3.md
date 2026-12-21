@@ -162,6 +162,7 @@ and a real online meeting need your own hands-on check.
 
 | Файл | Для какого компьютера | File | For |
 |---|---|---|---|
-| `voicebutton-cpu.exe` | без NVIDIA, любой 64-разрядный ПК | CPU edition | no NVIDIA card needed |
+| `voicebutton-cpu.exe` | без NVIDIA, любой 64-разрядный ПК — ОСНОВНАЯ сборка | CPU edition | no NVIDIA card needed — THE build |
+| `voicebutton-medium.exe` | NVIDIA, 6 ГБ+ видеопамяти (Whisper medium) | GPU edition | NVIDIA, 6 GB+ VRAM (Whisper medium) |
 
 Запуск от имени администратора не нужен. Hold F9, speak, release. No administrator rights needed.
