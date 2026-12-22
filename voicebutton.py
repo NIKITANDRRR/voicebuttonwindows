@@ -64,7 +64,7 @@ TERM_FIXES = {
 LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton.log")
 LOG_MAX_BYTES = 1_048_576  # 1 MB per file
 LOG_BACKUP_COUNT = 3       # keep last 3 rotated files (4 MB total max)
-APP_VERSION = "1.7.0b3"
+APP_VERSION = "1.7.0b4"
 LOG_TEXTS = False          # write dictation texts into the log (privacy: off by default)
 MEETING_DIR = os.path.join(Path.home(), "Documents", "VoiceButton", "Meetings")
 MEETING_HOTKEY = ""        # meeting record toggle key; empty = tray only
@@ -667,6 +667,10 @@ def _transcribe_window(engine):
     root = tk.Tk()
     root.title(T("VoiceButton — Распознать файл"))
     root.geometry("820x620")
+    root.attributes("-topmost", True)
+    root.after(700, lambda: root.attributes("-topmost", False))
+    root.lift()
+    root.focus_force()
     tk.Frame(root).pack(fill="x", padx=12, pady=8)
     files = []
     lb = tk.Listbox(root)

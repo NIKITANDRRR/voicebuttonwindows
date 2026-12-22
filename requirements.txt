@@ -1,4 +1,6 @@
 faster-whisper
+# Pinned: faster-whisper 1.2.1 decode_audio passes metadata_errors= to av.open; av>=17 dropped it.
+av==16.1.0
 numpy
 sounddevice
 keyboard
