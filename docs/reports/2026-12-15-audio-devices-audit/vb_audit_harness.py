@@ -6,6 +6,7 @@ What is NOT proven: that Windows behaves exactly like each model - that part res
 real-hardware probes (endpoint_matrix_home.json) and the field logs."""
 import ast
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -163,7 +164,10 @@ def app(sd, mic_pref=None):
           "stream_ref": {"stream": None}, "set_tray": Tray(),
           "mic_state": {"dev": None, "name": "System default", "ok": False, "is_default": True,
                         "from_pref": False, "rate": 16000},
-          "recording": {"active": False, "frames": []}, "overlay": {"level": 0.0, "visible": False}}
+          "recording": {"active": False, "frames": []}, "overlay": {"level": 0.0, "visible": False},
+          # the closures now use these (i18n 21.12, mic-model matching 22.12)
+          "T": lambda s: s, "_mic_model": vb._mic_model, "time": time,
+          "update_history_menu": lambda: None}
     exec(CODE, ns)
     return ns
 
@@ -200,7 +204,8 @@ def first_opened(sd):
 RESULTS = []
 
 
-def run(sid, description, ns, expect_ok, expect_api=None, expect_rate=None, expect_mic=None, log_has=None):
+def run(sid, description, ns, expect_ok, expect_api=None, expect_rate=None, expect_mic=None, log_has=None,
+        expect_tray=None):
     sd, tray = ns["sd"], ns["set_tray"]
     start = len(sd.attempts)  # only this press counts
     try:
@@ -223,7 +228,9 @@ def run(sid, description, ns, expect_ok, expect_api=None, expect_rate=None, expe
             checks.append(got_mic == expect_mic)
         checks.append(ns["stream_ref"]["stream"] is not None)
     else:
-        checks.append(tray.text == "No microphone found")
+        # R3 (22.12): devices listed but every open refused -> the access hint, not "not found"
+        want_tray = expect_tray or "Микрофон не найден"
+        checks.append(tray.text == want_tray)
     if log_has:
         checks.append(all(ns["log"].has(t) for t in log_has))
     verdict = "PASS" if all(checks) else "FAIL"
@@ -236,24 +243,28 @@ def run(sid, description, ns, expect_ok, expect_api=None, expect_rate=None, expe
             print("           log:", ln)
 
 
+# Contract since 22.12.2026 (R8, owner): WASAPI SHARED first, WDM-KS second — an exclusive
+# WDM-KS capture blocks other apps (Zoom/Teams) from the mic while F9 is held. A3 proves the
+# fallback still opens machines where only WDM-KS works. Expectations below updated to WA.
 FULL = {KS: dict(native=16000, rates={16000}), WA: dict(native=48000, rates={48000}),
         DS: dict(native=44100, rates={16000, 44100}), MM: dict(native=44100, rates={16000, 44100})}
 
-# A1 home PC: USB speakerphone is the default, WDM-KS endpoint takes 16 kHz (measured today)
+# A1 home PC: USB speakerphone default. R8: WASAPI shared first (model: 48 kHz only -> native + resample);
+# on the real Jabra WASAPI also takes 16 kHz. WDM-KS @16k remains the fallback.
 ns = app(machine([dict(name="Микрофон телефона (Jabra Speak 710)", default=True, apis=FULL),
                   dict(name="Микрофон (Realtek High Definition Audio)",
                        apis={MM: dict(max_in=2, native=44100), DS: dict(max_in=2, native=44100),
                              WA: dict(max_in=2, native=48000, rates={48000}),
                              KS: dict(max_in=2, native=44100, rates={44100})}),
                   dict(name="CABLE Output (VB-Audio Virtual Cable)", apis={MM: dict(native=44100), KS: dict(native=44100)})]))
-run("A1", "home PC: USB speakerphone default, WDM-KS @16k + onboard + virtual cable", ns, True, KS, 16000,
+run("A1", "home PC: USB speakerphone default, WASAPI shared first (R8) + onboard + virtual cable", ns, True, WA, 48000,
     "Микрофон телефона (Jabra Speak 710)")
 
 # A2 USB soundbar: 44.1 kHz device, refuses 16 kHz on WASAPI and WDM-KS (measured: Dell AC511)
 ns = app(machine([dict(name="Микрофон (2- Dell AC511 USB SoundBar)", default=True,
                        apis={MM: dict(native=44100, rates={16000, 44100}), DS: dict(native=44100, rates={16000, 44100}),
                              WA: dict(max_in=2, native=44100, rates={44100}), KS: dict(max_in=2, native=44100, rates={44100})})]))
-run("A2", "USB soundbar 44.1k only (16k refused on WASAPI/WDM-KS)", ns, True, KS, 44100)
+run("A2", "USB soundbar 44.1k only (16k refused on WASAPI/WDM-KS)", ns, True, WA, 44100)
 
 # A3 work laptop: only WDM-KS opens at all
 ns = app(machine([dict(name="Microphone (Intel Smart Sound Technology)", default=True,
@@ -285,14 +296,15 @@ run("A7", "PortAudio cannot enumerate devices (raises on every query)", ns := ap
 # A8 privacy: devices are listed but every open is refused
 ns = app(machine([dict(name="Microphone (Realtek Audio)", default=True,
                        apis={a: dict(busy=True) for a in (MM, DS, WA, KS)})]))
-run("A8", "microphone access denied: devices listed, every open refused", ns, False)
+run("A8", "microphone access denied: devices listed, every open refused", ns, False,
+    expect_tray="Нет доступа к микрофону — проверьте разрешения Windows")
 
 # A9 no default device set, a webcam exists
 ns = app(machine([dict(name="Microphone (HD Pro Webcam C920)",
                        apis={MM: dict(native=44100, rates={16000, 44100}), DS: dict(native=44100, rates={16000, 44100}),
                              WA: dict(max_in=2, native=48e3, rates={48000}), KS: dict(max_in=2, native=44100, rates={44100})})],
                  outputs=2, default_pair=[-1, 0]))
-run("A9", "no default input set; webcam available", ns, True, KS, 44100, log_has=["unavailable — using fallback"])
+run("A9", "no default input set; webcam available", ns, True, WA, 48000, log_has=["unavailable — using fallback"])
 
 # A10 preferred mic (ini): its WDM-KS endpoint is held by another app -> WASAPI endpoint of the same mic
 ns = app(machine([dict(name="Микрофон (Jabra Evolve 65)", default=False,
@@ -303,7 +315,7 @@ run("A10", "preferred mic busy on WDM-KS -> same mic via WASAPI", ns, True, WA, 
 
 # A11 preferred mic not plugged in
 ns = app(machine([dict(name="Microphone (Realtek Audio)", default=True, apis=FULL)]), mic_pref="jabra evolve")
-run("A11", "preferred mic unplugged -> system default", ns, True, KS, 16000, "Microphone (Realtek Audio)",
+run("A11", "preferred mic unplugged -> system default", ns, True, WA, 48000, "Microphone (Realtek Audio)",
     log_has=["not found"])
 
 # A12 default is a virtual cable the user chose himself (e.g. SteelSeries/NVIDIA processing)
@@ -317,7 +329,7 @@ ns = app(machine([dict(name="Headset (BT Hands-Free)", default=True, apis={MM: d
 for e in ns["sd"].eps:
     if getattr(e, "mic", "") == "Headset (BT Hands-Free)":
         e.gone = True
-run("A13", "default mic vanishes before the open; onboard mic present", ns, True, KS, 16000, "Microphone (Realtek Audio)",
+run("A13", "default mic vanishes before the open; onboard mic present", ns, True, WA, 48000, "Microphone (Realtek Audio)",
     log_has=["using fallback"])
 
 # A14 reuse: stream already alive (continuous mode), default unchanged -> no new open attempts
@@ -326,7 +338,7 @@ ns = app(sd)
 assert ns["ensure_stream"]() is True
 held = ns["stream_ref"]["stream"]
 n_before = len(sd.attempts)
-run("A14", "reuse: stream held (continuous mode), default unchanged", ns, True, KS, 16000)
+run("A14", "reuse: stream held (continuous mode), default unchanged", ns, True, WA, 48000)
 print("        same stream object kept:", ns["stream_ref"]["stream"] is held, " new attempts:", len(sd.attempts) - n_before)
 
 # A15 reuse: stream held, but Windows default switched to a new device (headset plugged in)
@@ -345,7 +357,7 @@ run("A15", "between dictations: Windows default switched to a newly plugged head
 # A16 stale default index reported by a host API (device list changed since)
 sd = machine([dict(name="Microphone (Realtek Audio)", default=True, apis=FULL)])
 sd.stale_default = 10 ** 6
-run("A16", "host API reports a stale default index", ns := app(sd), True, KS, 16000)
+run("A16", "host API reports a stale default index", ns := app(sd), True, WA, 48000)
 
 # A17 every default endpoint busy (another app in exclusive mode), junk inputs around
 ns = app(machine([dict(name="Microphone (Realtek Audio)", default=True, apis={a: dict(busy=True) for a in (MM, DS, WA, KS)}),
@@ -361,7 +373,7 @@ run("A18", "device reporting 0 Hz as its native rate", ns, True, KS, 16000)
 ns = app(machine([dict(name="Microphone (Scarlett Solo USB)", default=True,
                        apis={MM: dict(native=96000, rates={96000}), DS: dict(native=96000, rates={96000}),
                              WA: dict(native=96000, rates={96000}), KS: dict(native=96000, rates={96000})})], outputs=1))
-run("A19", "96 kHz audio interface (16k refused everywhere)", ns, True, KS, 96000)
+run("A19", "96 kHz audio interface (16k refused everywhere)", ns, True, WA, 96000)
 
 # A20 stereo-only endpoint (channels=1 refused) on WASAPI/WDM-KS, MME converts
 ns = app(machine([dict(name="Stereo Mix (Realtek HD Audio)", default=True,
@@ -373,7 +385,8 @@ run("A20", "stereo-only capture on WASAPI/WDM-KS; MME and DirectSound convert", 
 # A21 everything stereo-only except nothing converts
 ns = app(machine([dict(name="Digital In (S/PDIF)", default=True,
                        apis={a: dict(max_in=2, native=48000, rates={48000}, stereo_only=True) for a in (MM, DS, WA, KS)})], outputs=1))
-run("A21", "stereo-only device, no converting API at all", ns, False)
+run("A21", "stereo-only device, no converting API at all", ns, False,
+    expect_tray="Нет доступа к микрофону — проверьте разрешения Windows")
 
 print(f"\n{RESULTS.count('PASS')} passed, {RESULTS.count('FAIL')} failed of {len(RESULTS)} scenarios")
 

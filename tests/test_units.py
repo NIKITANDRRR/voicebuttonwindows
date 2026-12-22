@@ -395,6 +395,72 @@ def test_tray_menu_contract_lite_vs_full():
         vb.LITE, vb.LOG_FILE, vb.UI_LANGUAGE, vb._UI, vb.ENGINE, vb.DEVICE, sys.argv = saved
 
 
+def test_ui_language_default_russian_windows_only():
+    # R6: a German/Chinese/etc. Windows must not get a Russian menu
+    saved = (vb.UI_LANGUAGE, vb._system_ui_is_russian, vb._system_ui_is_english)
+    try:
+        vb.UI_LANGUAGE = "auto"
+        vb._system_ui_is_russian = lambda: True
+        vb._system_ui_is_english = lambda: False
+        assert vb.resolve_ui_language() == "ru"
+        vb._system_ui_is_russian = lambda: False
+        vb._system_ui_is_english = lambda: False      # e.g. German Windows
+        assert vb.resolve_ui_language() == "en"
+        vb._system_ui_is_english = lambda: True
+        assert vb.resolve_ui_language() == "en"
+    finally:
+        vb.UI_LANGUAGE, vb._system_ui_is_russian, vb._system_ui_is_english = saved
+
+
+def test_meeting_dir_falls_back_when_windows_blocks_documents():
+    # R5: Controlled Folder Access refuses writes to Documents -> %LOCALAPPDATA% fallback
+    import tempfile
+    saved = (vb.MEETING_DIR, vb.MEETING_DIR_FALLBACK)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            blocker = Path(td) / "not-a-dir"
+            blocker.write_text("x", encoding="utf-8")
+            vb.MEETING_DIR = str(blocker / "Meetings")     # parent is a file: mkdir must fail
+            vb.MEETING_DIR_FALLBACK = None
+            got = vb._meeting_dir()
+            assert got == vb.MEETING_DIR_FALLBACK and got != vb.MEETING_DIR
+            assert Path(got).is_dir()
+            assert vb._meeting_dir() == got                # cached, no second probe
+        with tempfile.TemporaryDirectory() as td:
+            vb.MEETING_DIR = str(Path(td) / "Meetings")
+            vb.MEETING_DIR_FALLBACK = None
+            assert vb._meeting_dir() == vb.MEETING_DIR     # writable folder used as-is
+            assert not (Path(vb.MEETING_DIR) / ".vb-write-test").exists()   # probe cleaned up
+    finally:
+        vb.MEETING_DIR, vb.MEETING_DIR_FALLBACK = saved
+
+
+def test_whisper_cuda_failure_falls_back_to_cpu():
+    # R4: an old NVIDIA driver / CUDA init failure must not kill the app
+    import faster_whisper
+    saved_model = faster_whisper.WhisperModel
+    saved = (vb.ENGINE, vb.DEVICE, vb.MODEL_SIZE)
+    calls = []
+
+    class FakeModel:
+        def __init__(self, size, **kw):
+            calls.append(kw.get("device"))
+            if kw.get("device") == "cuda":
+                raise RuntimeError("CUDA driver too old (simulated)")
+            self.device = kw.get("device")
+
+    try:
+        faster_whisper.WhisperModel = FakeModel
+        vb.ENGINE, vb.DEVICE, vb.MODEL_SIZE = "whisper", "cuda", "tiny"
+        eng, device = vb._build_engine()
+        assert device == "cpu"
+        assert calls == ["cuda", "cpu"]
+        assert eng.model.device == "cpu"
+    finally:
+        faster_whisper.WhisperModel = saved_model
+        vb.ENGINE, vb.DEVICE, vb.MODEL_SIZE = saved
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

@@ -24,6 +24,9 @@
                          ; the named one up again when it returns.
 
 [hotkeys]
+# NB: F9/F10/F8 are used by IDEs (VS Code: F9 = breakpoint). If a key conflicts with your
+#     apps, change it here (the full build also has tray → Hotkeys…). Lite reads ptt/continuous
+#     from this file only.
 # ptt = f9               ; hold to record
 # continuous = f10       ; press once to toggle continuous recording
 # history = f8           ; paste from history (each press goes one step back)

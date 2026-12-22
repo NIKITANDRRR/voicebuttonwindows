@@ -95,7 +95,7 @@ def step_unit():
     rc, out = run([str(PY), "tests/test_units.py"], timeout=900)
     passed = len(re.findall(r"^PASS", out, re.M))
     failed = len(re.findall(r"^FAIL", out, re.M))
-    record("unit", "-", rc == 0 and failed == 0 and passed >= 28, f"{passed} passed, {failed} failed")
+    record("unit", "-", rc == 0 and failed == 0 and passed >= 31, f"{passed} passed, {failed} failed")
     if rc != 0 or failed:
         print(out[-2000:])
 
@@ -226,6 +226,10 @@ def step_live(variants, staging):
             alive = procs(cfg["exe"]) >= 1
             new = log_lines()[mark:]
             ready = any("Ready" in ln for ln in new)
+            notice = next((ln.split("Startup notice shown:")[1].strip() for ln in new
+                           if "Startup notice shown:" in ln), "absent")
+            if notice == "None":      # pystray's notify() returns None; the balloon was sent
+                notice = "sent"
             errors = [ln for ln in new if is_error(ln)]
             mark2 = len(log_lines())
             try:
@@ -241,7 +245,7 @@ def step_live(variants, staging):
             release = any("[hotkey] ptt-release" in ln for ln in probe)
             probe_err = [ln for ln in probe if is_error(ln)]
             ok = alive and ready and not errors and press and release and not probe_err
-            detail = (f"alive={alive} ready={ready} errors={len(errors)} f9 press={press} "
+            detail = (f"alive={alive} ready={ready} balloon={notice} errors={len(errors)} f9 press={press} "
                       f"release={release} probe_errors={len(probe_err)}")
             if errors or probe_err:
                 detail += " :: " + (errors + probe_err)[0][:140]

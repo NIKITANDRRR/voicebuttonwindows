@@ -1,7 +1,19 @@
-# VoiceButton Lite — просто кнопка (v1.7.0)
+# VoiceButton Lite — просто кнопка (v1.7.1)
 
 Стабильный релиз. Вышел только после зелёного релиз-гейта — автоматической проверки сборки
 (`docs/releases/RELEASE_PROCESS.md`).
+
+## Первый запуск
+
+- SmartScreen может показать «Windows защитила ваш компьютер» — **«Подробнее» → «Выполнить в любом
+  случае»** (программа не подписана платным сертификатом, исходники открыты).
+- Значок — в области уведомлений, в Windows 11 возможно под стрелкой «^»; при запуске программа
+  показывает подсказку.
+- Первый запуск скачивает модель (~260 МБ) один раз.
+- Если микрофон «не работает» — «Параметры → Конфиденциальность → Микрофон → доступ классическим
+  приложениям»; при запрете программа сама подскажет это в трее.
+- Клавиши F9/F10 могут быть заняты другой программой (IDE). Переназначение — `voicebutton.ini`
+  рядом с программой, секция `[hotkeys]` (`ptt`, `continuous`).
 
 ## Что это
 
@@ -16,6 +28,9 @@
 
 - Тот же движок GigaAM-v4 (русский + английский, пунктуация), та же точность, тот же детектор
   речи, та же вставка с языковой меткой для Word/Outlook — без красных подчёркиваний.
+- Микрофон берётся в общем режиме (WASAPI): другие приложения продолжают его слышать, пока вы
+  диктуете. Язык интерфейса — по языку Windows. Подсказка при запуске и внятное сообщение, если
+  Windows запрещает доступ к микрофону.
 - Меню трея: «Микрофон», «Сигналы» (общий переключатель — галочка; от него зависят сигнал начала
   и сигнал окончания записи), «Открыть настройки», «Выход». Язык интерфейса — по языку Windows
   (русский / английский); настройки — в `voicebutton.ini` рядом с программой.
@@ -24,7 +39,8 @@
 
 ## Что проверено
 
-- Релиз-гейт зелёный: 28 юнит-тестов; сборка из того же коммита, что и полная версия; `verify_bundle`
+- Релиз-гейт зелёный: 31 юнит-тест; стенд выбора микрофона 21/21 миров; сборка из того же коммита,
+  что и полная версия; `verify_bundle`
   — Whisper, PyAV, библиотека loopback и CUDA в сборке ОТСУТСТВУЮТ (это проверяется, а не
   предполагается).
 - `--selftest`: GigaAM-v4, известная запись распознана. `--transcribe` / `--loopback` в Lite
@@ -42,10 +58,22 @@
 
 ---
 
-# VoiceButton Lite — just the button (v1.7.0)
+# VoiceButton Lite — just the button (v1.7.1)
 
 A stable release. Published only after a green release gate — an automated check of the build
 (`docs/releases/RELEASE_PROCESS.md`).
+
+## First run
+
+- SmartScreen may say "Windows protected your PC" — **More info → Run anyway** (the app is not
+  signed with a paid certificate, the source is open).
+- The icon lives in the notification area, on Windows 11 possibly under the "^" overflow; the app
+  shows a notice on startup.
+- The first run downloads the model (~260 MB) once.
+- If the microphone "does not work" — Settings → Privacy → Microphone → let desktop apps access it;
+  when access is denied the app says so in the tray.
+- F9/F10 may be taken by another app (IDEs). Remap in `voicebutton.ini` next to the app, `[hotkeys]`
+  (`ptt`, `continuous`).
 
 ## What it is
 
@@ -61,6 +89,9 @@ switching. For that there is the full build `voicebutton-cpu.exe`.
 
 - The same GigaAM-v4 engine (Russian + English, punctuation), the same accuracy, the same speech
   detector, the same paste with a locale tag for Word/Outlook — no red squiggles.
+- The microphone is opened in shared mode (WASAPI): other apps keep hearing it while you dictate.
+  Interface language follows Windows. A startup notice, and a clear message when Windows denies
+  microphone access.
 - Tray menu: «Microphone», «Beeps» (the master switch is a checkbox; the recording-start and
   recording-stop beeps follow it), «Open settings», «Exit». The interface language follows Windows
   (Russian / English); settings live in `voicebutton.ini` next to the app.
@@ -69,7 +100,8 @@ switching. For that there is the full build `voicebutton-cpu.exe`.
 
 ## Verified
 
-- Green release gate: 28 unit tests; built from the same commit as the full version; `verify_bundle`
+- Green release gate: 31 unit tests; the microphone-selection harness 21/21 worlds; built from the
+  same commit as the full version; `verify_bundle`
   — Whisper, PyAV, the loopback library and CUDA are ABSENT from the bundle (asserted, not assumed).
 - `--selftest`: GigaAM-v4, the known recording is recognized. `--transcribe` / `--loopback` refuse
   with a clear message — those features are not part of Lite.

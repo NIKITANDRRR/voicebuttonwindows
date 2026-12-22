@@ -69,7 +69,7 @@ TERM_FIXES = {
 LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton.log")
 LOG_MAX_BYTES = 1_048_576  # 1 MB per file
 LOG_BACKUP_COUNT = 3       # keep last 3 rotated files (4 MB total max)
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 LOG_TEXTS = False          # write dictation texts into the log (privacy: off by default)
 MEETING_DIR = os.path.join(Path.home(), "Documents", "VoiceButton", "Meetings")
 MEETING_HOTKEY = ""        # meeting record toggle key; empty = tray only
@@ -172,6 +172,21 @@ _EN = {
     "Системный по умолчанию — {name}": "System default — {name}",
     "Текущий: {name}": "Current: {name}",
     "Общий сигнал": "All beeps",
+    "Нет доступа к микрофону — проверьте разрешения Windows":
+        "No microphone access — check the Windows privacy settings",
+    "VoiceButton запущен — значок в области уведомлений (возможно, в скрытых). Зажмите {K} и говорите.":
+        "VoiceButton is running — its icon is in the notification area (possibly hidden). Hold {K} and speak.",
+    "VoiceButton — работаю на процессоре": "VoiceButton — running on the CPU",
+    "Whisper {size} требует ~{gb} ГБ видеопамяти, у видеокарты {have:.0f} ГБ.\n"
+    "Распознавание будет идти на процессоре — медленнее.\n\n"
+    "Совет: трей → Модель → модель поменьше (отмечена ★).":
+        "Whisper {size} needs ~{gb} GB of VRAM, your GPU has {have:.0f} GB.\n"
+        "Recognition will run on the CPU — slower.\n\n"
+        "Tip: tray → Model → a smaller model (marked ★).",
+    "Whisper не запустился на видеокарте:\n{err}\n\n"
+    "Работаю на процессоре — медленнее. Обновите драйвер NVIDIA.":
+        "Whisper failed to start on the GPU:\n{err}\n\n"
+        "Running on the CPU — slower. Update the NVIDIA driver.",
     "Сигнал начала записи": "Beep at record start",
     "Сигнал окончания записи": "Beep at record stop",
     "{K} — удерживать: диктовка, {C} — непрерывный": "{K} hold = talk, {C} = continuous",
@@ -278,12 +293,23 @@ def _system_ui_is_english():
         return False
 
 
+def _system_ui_is_russian():
+    try:
+        import ctypes
+        langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+        return (langid & 0x3FF) == 0x19  # primary language 0x19 = Russian
+    except Exception:
+        return False
+
+
 def resolve_ui_language():
     if UI_LANGUAGE == "en":
         return "en"
     if UI_LANGUAGE == "ru":
         return "ru"
-    return "en" if _system_ui_is_english() else "ru"
+    # R6 (22.12): a German/Chinese/etc. Windows must not get a Russian menu —
+    # Russian only when Windows itself is Russian, English for everyone else.
+    return "ru" if _system_ui_is_russian() else "en"
 
 
 def T(s):
@@ -684,6 +710,31 @@ def load_audio(path):
         raise RuntimeError("The Lite build reads .wav files only (no mp3/m4a decoder inside).")
     from faster_whisper.audio import decode_audio
     return decode_audio(p, sampling_rate=SAMPLE_RATE), SAMPLE_RATE
+
+
+MEETING_DIR_FALLBACK = None   # set once when Windows refuses writes to MEETING_DIR
+
+
+def _meeting_dir():
+    """A writable meetings folder: MEETING_DIR, or %LOCALAPPDATA%\\VoiceButton\\Meetings
+    when Windows (Controlled Folder Access / ransomware protection) refuses writes to
+    Documents. Probed with a real write, so a blocked folder is caught before recording."""
+    global MEETING_DIR_FALLBACK
+    if MEETING_DIR_FALLBACK:
+        return MEETING_DIR_FALLBACK
+    d = Path(MEETING_DIR)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        probe = d / ".vb-write-test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return str(d)
+    except Exception as e:
+        fb = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "VoiceButton" / "Meetings"
+        fb.mkdir(parents=True, exist_ok=True)
+        MEETING_DIR_FALLBACK = str(fb)
+        log.warning(f"Cannot write to {d} ({e}) — meetings go to {fb}")
+        return MEETING_DIR_FALLBACK
 
 
 def _run_with_progress(title, work):
@@ -1707,6 +1758,16 @@ def show_error_dialog(title, message):
     root.destroy()
 
 
+def show_info_dialog(title, message):
+    """Non-fatal notice (e.g. the CPU fallback) — information icon, not an error."""
+    import tkinter as tk
+    from tkinter import messagebox
+    root = tk.Tk()
+    root.withdraw()
+    messagebox.showinfo(title, message)
+    root.destroy()
+
+
 def show_loading_window(model_size, downloading, engine="Whisper", label=None):
     """Show a centered loading window with indeterminate progress bar.
 
@@ -1759,26 +1820,27 @@ def show_loading_window(model_size, downloading, engine="Whisper", label=None):
 
 
 def load_model_with_ui(model_size, device, compute_type, download_root):
-    """Load Whisper model with VRAM check + loading window.
+    """Load Whisper model with VRAM check + loading window. Returns (model, device_used).
 
-    Shows an error dialog and calls sys.exit(1) on failure.
+    A GPU that cannot run the model (too little VRAM, an old NVIDIA driver, a CUDA
+    failure) falls back to CPU int8 with a clear notice instead of dying (R4, 22.12).
+    Only a failure on CPU itself shows an error dialog and exits.
     """
-    # ── Step 1: VRAM check ──
+    # ── Step 1: VRAM check — too little VRAM is a CPU fallback, not a crash ──
     if device == "cuda":
         vram = get_vram_mb()
         required_gb = VRAM_MIN_GB.get(model_size, 0)
         if vram is not None and vram < required_gb * 1024:
             vram_gb = vram / 1024
-            show_error_dialog(
-                T("VoiceButton — не хватает видеопамяти"),
-                T("Whisper {size} требует ~{gb} ГБ видеопамяти.\n"
-                  "У вашей видеокарты {have:.0f} ГБ.\n\n"
-                  "Выберите модель поменьше: трей → Модель → отмеченную ★\n"
-                  "(рекомендована для вашей видеокарты).").format(
+            log.warning(f"VRAM check failed: {vram_gb:.1f} GB < {required_gb} GB — falling back to CPU")
+            show_info_dialog(
+                T("VoiceButton — работаю на процессоре"),
+                T("Whisper {size} требует ~{gb} ГБ видеопамяти, у видеокарты {have:.0f} ГБ.\n"
+                  "Распознавание будет идти на процессоре — медленнее.\n\n"
+                  "Совет: трей → Модель → модель поменьше (отмечена ★).").format(
                     size=model_size, gb=required_gb, have=vram_gb),
             )
-            log.error(f"VRAM check failed: {vram_gb:.1f} GB < {required_gb} GB required")
-            sys.exit(1)
+            device, compute_type = "cpu", "int8"
         elif vram is not None:
             log.info(f"VRAM check OK: {vram / 1024:.1f} GB available, {required_gb} GB required")
         else:
@@ -1796,7 +1858,7 @@ def load_model_with_ui(model_size, device, compute_type, download_root):
     win = show_loading_window(model_size, downloading)
 
     # ── Step 4: Load in background thread ──
-    result = {"model": None, "error": None}
+    result = {"model": None, "error": None, "device": device, "cuda_error": None}
 
     def _load():
         try:
@@ -1805,8 +1867,22 @@ def load_model_with_ui(model_size, device, compute_type, download_root):
                 kwargs["download_root"] = download_root
             result["model"] = __import__("faster_whisper").WhisperModel(model_size, **kwargs)
         except Exception as e:
-            result["error"] = e
-            log.error(f"Model load error: {e}")
+            if device == "cuda":
+                # old driver / CUDA init failure: one retry on CPU, not a dead app (R4)
+                log.warning(f"CUDA load failed ({e}) — retrying on CPU int8")
+                result["cuda_error"] = str(e)
+                try:
+                    kwargs = dict(device="cpu", compute_type="int8")
+                    if download_root:
+                        kwargs["download_root"] = download_root
+                    result["model"] = __import__("faster_whisper").WhisperModel(model_size, **kwargs)
+                    result["device"] = "cpu"
+                except Exception as e2:
+                    result["error"] = e2
+                    log.error(f"Model load error (CPU retry): {e2}")
+            else:
+                result["error"] = e
+                log.error(f"Model load error: {e}")
         finally:
             win.after(0, win.destroy)
 
@@ -1821,9 +1897,15 @@ def load_model_with_ui(model_size, device, compute_type, download_root):
             T("Не удалось загрузить Whisper {size}:\n{err}").format(size=model_size, err=err_str),
         )
         sys.exit(1)
+    if result["cuda_error"]:
+        show_info_dialog(
+            T("VoiceButton — работаю на процессоре"),
+            T("Whisper не запустился на видеокарте:\n{err}\n\n"
+              "Работаю на процессоре — медленнее. Обновите драйвер NVIDIA.").format(err=result["cuda_error"]),
+        )
 
     log.info("Model loaded.")
-    return result["model"]
+    return result["model"], result["device"]
 
 
 # ── GigaAM engine loading ────────────────────────────────
@@ -2148,7 +2230,18 @@ def _build_engine(engine_override=None, device_override=None):
                       compute_type="int8_float16" if device == "cuda" else "int8")
         if MODEL_CACHE_DIR:
             kwargs["download_root"] = MODEL_CACHE_DIR
-        eng = WhisperEngine(WhisperModel(MODEL_SIZE, **kwargs))
+        try:
+            model = WhisperModel(MODEL_SIZE, **kwargs)
+        except Exception as e:
+            if device != "cuda":
+                raise
+            log.warning(f"CUDA load failed ({e}) — retrying on CPU int8")
+            kwargs = dict(device="cpu", compute_type="int8")
+            if MODEL_CACHE_DIR:
+                kwargs["download_root"] = MODEL_CACHE_DIR
+            model = WhisperModel(MODEL_SIZE, **kwargs)
+            device = "cpu"
+        eng = WhisperEngine(model)
     else:
         eng = GigaAMEngine(_load_gigaam(GIGAAM_MODEL))
     return eng, device
@@ -2390,7 +2483,7 @@ def main():
                 except Exception as e:
                     log.warning(f"Could not save model choice to ini: {e}")
         # Load model (with VRAM check + loading window)
-        model = load_model_with_ui(MODEL_SIZE, device, compute_type, MODEL_CACHE_DIR)
+        model, device = load_model_with_ui(MODEL_SIZE, device, compute_type, MODEL_CACHE_DIR)
         engine = WhisperEngine(model)
     else:
         engine = GigaAMEngine(load_gigaam_with_ui(GIGAAM_MODEL))
@@ -2541,7 +2634,10 @@ def main():
                 name = sd.query_hostapis(sd.query_devices(idx)["hostapi"])["name"]
             except Exception:
                 return 99
-            return {"Windows WDM-KS": 0, "Windows WASAPI": 1,
+            # R8 (22.12, owner): WASAPI SHARED first — an exclusive WDM-KS capture
+            # blocks Zoom/Teams from the mic while F9 is held. WDM-KS remains the
+            # fallback for machines where only it opens (one extra failed attempt).
+            return {"Windows WASAPI": 0, "Windows WDM-KS": 1,
                     "Windows DirectSound": 2, "MME": 3}.get(name, 99)
 
         _skip = ("переназнач", "remap", "первичный драйвер", "primary sound",
@@ -2724,7 +2820,14 @@ def main():
             return True
         mic_state["ok"] = False
         log.error(f"No working microphone found: {last_err}")
-        set_tray(False, T("Микрофон не найден"))
+        if inputs:
+            # devices ARE listed but every open was refused — usually the Windows
+            # microphone privacy setting ("let desktop apps access your microphone")
+            # or another app holding the device; "not found" would send the user
+            # looking in the wrong place (R3)
+            set_tray(False, T("Нет доступа к микрофону — проверьте разрешения Windows"))
+        else:
+            set_tray(False, T("Микрофон не найден"))
         return False
     def start_recording():
         recording["active"] = True
@@ -2855,12 +2958,7 @@ def main():
             return False
         if not ensure_stream():
             return False
-        d = Path(MEETING_DIR)
-        try:
-            d.mkdir(parents=True, exist_ok=True)
-        except Exception as e:
-            log.error(f"Cannot create meeting folder {d}: {e}")
-            return False
+        d = Path(_meeting_dir())
         import wave as _wave
         wav = d / f"meeting-{time.strftime('%Y%m%d-%H%M%S')}.wav"
         wf = _wave.open(str(wav), "wb")
@@ -2941,8 +3039,7 @@ def main():
             mic_dev = pa.get_device_info_by_index(mic_idx)
             lb_rate, lb_ch = int(lb_dev["defaultSampleRate"]), int(lb_dev["maxInputChannels"])
             mic_rate, mic_ch = int(mic_dev["defaultSampleRate"]), int(mic_dev["maxInputChannels"])
-            d = Path(MEETING_DIR)
-            d.mkdir(parents=True, exist_ok=True)
+            d = Path(_meeting_dir())
             import wave as _wave
             base = d / f"online-{time.strftime('%Y%m%d-%H%M%S')}"
             lb_wf = _wave.open(str(base) + "-system.wav", "wb")
@@ -3104,8 +3201,7 @@ def main():
         # Where the meeting / online-meeting transcripts land — without this
         # item a finished recording was only findable through the log.
         try:
-            Path(MEETING_DIR).mkdir(parents=True, exist_ok=True)
-            os.startfile(MEETING_DIR)
+            os.startfile(_meeting_dir())
         except Exception as e:
             log.error(f"Could not open meetings folder: {e}")
 
@@ -3158,7 +3254,7 @@ def main():
             "",
             T("Настройки: {v}").format(v=str(CONFIG_FILE)),
             T("Журнал: {v}").format(v=LOG_FILE),
-            T("Расшифровки встреч: {v}").format(v=MEETING_DIR),
+            T("Расшифровки встреч: {v}").format(v=_meeting_dir()),
             T("Модели: {v}").format(v=cache_display),
         ])
         root = tk.Tk()
@@ -3208,6 +3304,7 @@ def main():
                 f"• Record a meeting — {_k(MEETING_HOTKEY)}",
                 f"• Record an online meeting — {_k(ONLINE_HOTKEY)}",
                 f"• Help — {_k(HELP_HOTKEY)}",
+                "• If a key is taken by another app (e.g. an IDE), remap it: tray → Hotkeys…",
                 "",
                 "## Features",
                 "• Dictation into any window: the text is pasted at the cursor.",
@@ -3253,6 +3350,7 @@ def main():
                 f"• Запись встречи — {_k(MEETING_HOTKEY)}",
                 f"• Запись онлайн-встречи — {_k(ONLINE_HOTKEY)}",
                 f"• Справка — {_k(HELP_HOTKEY)}",
+                "• Если клавиша занята другой программой (например, IDE) — переназначьте: трей → Горячие клавиши…",
                 "",
                 "## Возможности",
                 "• Диктовка в любое окно: текст вставляется в позицию курсора.",
@@ -3267,7 +3365,7 @@ def main():
                 "• Запускать с Windows — галочка в меню, права администратора не нужны.",
                 "",
                 "## Где что лежит",
-                f"• Расшифровки встреч и онлайн-встреч: {MEETING_DIR}",
+                f"• Расшифровки встреч и онлайн-встреч: {_meeting_dir()}",
                 f"• Настройки: {CONFIG_FILE} (открываются из меню; правки применяются после «Перезапустить»)",
                 f"• Журнал: {LOG_FILE}",
                 f"• Модели: {cache_display}",
@@ -3787,7 +3885,7 @@ def main():
                 n = sd.query_hostapis(sd.query_devices(i)["hostapi"])["name"]
             except Exception:
                 return 99
-            return {"Windows WDM-KS": 0, "Windows WASAPI": 1,
+            return {"Windows WASAPI": 0, "Windows WDM-KS": 1,
                     "Windows DirectSound": 2, "MME": 3}.get(n, 99)
 
         try:
@@ -3976,7 +4074,19 @@ def main():
     )
     icon_ref["icon"] = icon
 
-    icon.run()  # blocks — main loop
+    def _startup_notice(icon):
+        # R2: Windows 11 hides new tray icons in the overflow — without this balloon
+        # a first-time user thinks nothing started
+        try:
+            ok = icon.notify(
+                T("VoiceButton запущен — значок в области уведомлений (возможно, в скрытых). "
+                  "Зажмите {K} и говорите.").format(K=HOTKEY.upper()),
+                "VoiceButton")
+            log.info(f"Startup notice shown: {ok}")
+        except Exception as e:
+            log.warning(f"Startup notice failed: {e}")
+
+    icon.run(setup=_startup_notice)  # blocks — main loop
 
 
 if __name__ == "__main__":
