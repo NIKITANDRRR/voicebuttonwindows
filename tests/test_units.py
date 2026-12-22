@@ -279,6 +279,122 @@ def test_lite_forces_gigaam_and_rejects_non_wav():
         vb.LITE = saved
 
 
+def test_clipboard_rich_sets_locale_and_html():
+    """The Word/Outlook fix: CF_LOCALE (16) carries the language, 'HTML Format' pins lang=,
+    and the plain setter adds the locale without any HTML."""
+    if sys.platform != "win32":
+        print("  (skipped: win32 only)")
+        return
+    import ctypes
+    from ctypes import wintypes
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    u32.GetClipboardData.restype = wintypes.HANDLE
+    u32.GetClipboardData.argtypes = [wintypes.UINT]
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+
+    def formats():
+        out, f = [], u32.EnumClipboardFormats(0)
+        while f:
+            buf = ctypes.create_unicode_buffer(64)
+            u32.GetClipboardFormatNameW(f, buf, 64)
+            out.append((f, buf.value))
+            f = u32.EnumClipboardFormats(f)
+        return out
+
+    def locale_value():
+        if not vb._open_clipboard(u32):
+            return None
+        try:
+            fmts = formats()
+            h = u32.GetClipboardData(16)
+            if not h:
+                return None
+            ptr = k32.GlobalLock(wintypes.HGLOBAL(h))
+            try:
+                return ctypes.cast(ptr, ctypes.POINTER(wintypes.DWORD))[0]
+            finally:
+                k32.GlobalUnlock(wintypes.HGLOBAL(h))
+        finally:
+            u32.CloseClipboard()
+
+    saved = vb.clipboard_get_text()
+    try:
+        assert vb.clipboard_set_rich("Проверка буфера", 0x0419, "auto")
+        assert vb._open_clipboard(u32)
+        fmts = formats()
+        u32.CloseClipboard()
+        ids = {i for i, _ in fmts}
+        names = {n for _, n in fmts}
+        assert 13 in ids, "CF_UNICODETEXT missing"
+        assert 16 in ids, "CF_LOCALE missing"
+        assert "HTML Format" in names
+        assert locale_value() == 0x0419
+        assert vb.clipboard_get_text() == "Проверка буфера"
+        # plain text + locale only — no HTML fragment this time
+        assert vb.clipboard_set_text("Только текст", 0x0409)
+        assert vb._open_clipboard(u32)
+        names = {n for _, n in formats()}
+        u32.CloseClipboard()
+        assert "HTML Format" not in names
+        assert locale_value() == 0x0409
+        assert vb.clipboard_get_text() == "Только текст"
+        # format=text: the rich setter declines, paste_text() then falls back to plain
+        assert vb.clipboard_set_rich("x", 0x0419, "text") is False
+    finally:
+        if saved is not None:
+            vb.clipboard_set_text(saved)
+
+
+def test_tray_menu_contract_lite_vs_full():
+    """`--menu-dump` runs the REAL build_menu() per variant: what is in the tray, what is
+    not, and how the beep submenu is wired (master checkbox drives the two toggles)."""
+    import json
+    import os
+    import tempfile
+    dump = os.path.join(tempfile.gettempdir(), "voicebutton-menu.json")
+    saved = (vb.LITE, vb.LOG_FILE, vb.UI_LANGUAGE, vb._UI, vb.ENGINE, vb.DEVICE, sys.argv)
+    try:
+        vb.LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton-test-menu.log")
+        vb.UI_LANGUAGE, vb._UI = "ru", "ru"
+        vb.ENGINE, vb.DEVICE = "gigaam", "cpu"        # the CPU build's defaults: fast to load
+
+        def run(lite):
+            if os.path.exists(dump):
+                os.remove(dump)
+            vb.LITE = lite
+            sys.argv = ["voicebutton.py", "--menu-dump"]
+            vb.main()
+            with open(dump, encoding="utf-8") as f:
+                return json.load(f)
+
+        lite = run(True)
+        assert lite["lite"] is True
+        t = [n["text"] for n in lite["items"]]
+        assert "VoiceButton Lite" in t
+        for present in ("Микрофон", "Сигналы", "Открыть настройки (voicebutton.ini)", "Выход"):
+            assert present in t, present
+        for absent in ("История", "Движок", "Модель", "Распознать файл…", "Записать встречу",
+                       "Записать онлайн-встречу", "Справка", "Язык", "Горячие клавиши…",
+                       "О программе…", "Запускать с Windows", "Перезапустить",
+                       "Открыть папку с журналом"):
+            assert absent not in t, absent
+        master, start, stop = next(n for n in lite["items"] if n["text"] == "Сигналы")["items"]
+        assert master["text"] == "Общий сигнал" and master["enabled"]
+        assert (start["enabled"], stop["enabled"]) == (master["checked"], master["checked"])
+
+        full = run(False)
+        assert full["lite"] is False
+        t = [n["text"] for n in full["items"]]
+        assert any(x.startswith("VoiceButton") and "Lite" not in x for x in t)
+        for present in ("Микрофон", "Распознать файл…", "Записать встречу", "Записать онлайн-встречу",
+                        "Справка", "Язык", "Горячие клавиши…", "О программе…", "Запускать с Windows",
+                        "Движок", "Выход"):
+            assert present in t, present
+    finally:
+        vb.LITE, vb.LOG_FILE, vb.UI_LANGUAGE, vb._UI, vb.ENGINE, vb.DEVICE, sys.argv = saved
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

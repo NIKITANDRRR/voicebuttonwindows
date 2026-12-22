@@ -1,4 +1,7 @@
-# VoiceButton Lite — просто кнопка (v1.7.0 beta 5)
+# VoiceButton Lite — просто кнопка (v1.7.0)
+
+Стабильный релиз. Вышел только после зелёного релиз-гейта — автоматической проверки сборки
+(`docs/releases/RELEASE_PROCESS.md`).
 
 ## Что это
 
@@ -13,18 +16,22 @@
 
 - Тот же движок GigaAM-v4 (русский + английский, пунктуация), та же точность, тот же детектор
   речи, та же вставка с языковой меткой для Word/Outlook — без красных подчёркиваний.
-- Меню трея: «Микрофон», «Сигналы», «Открыть настройки», «Выход». Язык интерфейса — по языку
-  Windows (русский / английский); настройки — в `voicebutton.ini` рядом с программой.
+- Меню трея: «Микрофон», «Сигналы» (общий переключатель — галочка; от него зависят сигнал начала
+  и сигнал окончания записи), «Открыть настройки», «Выход». Язык интерфейса — по языку Windows
+  (русский / английский); настройки — в `voicebutton.ini` рядом с программой.
 - 57 МБ вместо 108: из сборки выкинуты Whisper, декодер mp3 и библиотека записи онлайн-встреч —
   для кнопки они не нужны. Первый запуск скачивает модель (~260 МБ) один раз.
 
 ## Что проверено
 
-- 26 юнит-тестов. `verify_bundle` — Whisper, PyAV, библиотека loopback и CUDA в сборке
-  ОТСУТСТВУЮТ (это проверяется, а не предполагается).
-- `--selftest`: GigaAM-v4, ok. `--transcribe` / `--loopback` в Lite отказываются с понятным
-  сообщением — этих функций здесь нет.
-- Живой запуск: значок в трее, модель загружается, F9 / F10 работают, ошибок в журнале нет.
+- Релиз-гейт зелёный: 28 юнит-тестов; сборка из того же коммита, что и полная версия; `verify_bundle`
+  — Whisper, PyAV, библиотека loopback и CUDA в сборке ОТСУТСТВУЮТ (это проверяется, а не
+  предполагается).
+- `--selftest`: GigaAM-v4, известная запись распознана. `--transcribe` / `--loopback` в Lite
+  отказываются с понятным сообщением — этих функций здесь нет.
+- `--menu-dump`: дерево трея совпадает с контрактом — только кнопка, ничего из полной версии.
+- Живой запуск: значок в трее, модель загружается, реальное нажатие F9 замечено хуком, ошибок в
+  журнале нет.
 
 ## Скачать
 
@@ -35,7 +42,10 @@
 
 ---
 
-# VoiceButton Lite — just the button (v1.7.0 beta 5)
+# VoiceButton Lite — just the button (v1.7.0)
+
+A stable release. Published only after a green release gate — an automated check of the build
+(`docs/releases/RELEASE_PROCESS.md`).
 
 ## What it is
 
@@ -51,18 +61,20 @@ switching. For that there is the full build `voicebutton-cpu.exe`.
 
 - The same GigaAM-v4 engine (Russian + English, punctuation), the same accuracy, the same speech
   detector, the same paste with a locale tag for Word/Outlook — no red squiggles.
-- Tray menu: «Microphone», «Beeps», «Open settings», «Exit». The interface language follows
-  Windows (Russian / English); settings live in `voicebutton.ini` next to the app.
+- Tray menu: «Microphone», «Beeps» (the master switch is a checkbox; the recording-start and
+  recording-stop beeps follow it), «Open settings», «Exit». The interface language follows Windows
+  (Russian / English); settings live in `voicebutton.ini` next to the app.
 - 57 MB instead of 108: Whisper, the mp3 decoder and the online-meeting loopback library are left
   out — a button does not need them. The first run downloads the model (~260 MB) once.
 
 ## Verified
 
-- 26 unit tests. `verify_bundle` — Whisper, PyAV, the loopback library and CUDA are ABSENT from
-  the bundle (asserted, not assumed).
-- `--selftest`: GigaAM-v4, ok. `--transcribe` / `--loopback` refuse with a clear message — those
-  features are not part of Lite.
-- Live start: tray icon up, model loads, F9 / F10 work, no errors in the log.
+- Green release gate: 28 unit tests; built from the same commit as the full version; `verify_bundle`
+  — Whisper, PyAV, the loopback library and CUDA are ABSENT from the bundle (asserted, not assumed).
+- `--selftest`: GigaAM-v4, the known recording is recognized. `--transcribe` / `--loopback` refuse
+  with a clear message — those features are not part of Lite.
+- `--menu-dump`: the tray tree matches the contract — just the button, nothing of the full version.
+- Live start: tray icon up, model loads, a real F9 press is seen by the hook, no errors in the log.
 
 ## Download
 

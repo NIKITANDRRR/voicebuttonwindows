@@ -47,13 +47,15 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 
 ## Three versions
 
-- **Lightweight — "just the button" (VoiceButton Lite, v1.7.0-beta.5-lite)** — dictation only: F9 → speak → text pastes, F10 = continuous mode. 57 MB, same engine and accuracy, nothing extra in the menu or the bundle. Safe to give to anyone.
-- **Simple (stable v1.6.0)** — dictation with model/engine/mic choice, history and help. No conversation recording.
-- **With conversation recording (beta v1.7.0-beta.5)** — everything of the simple one plus file transcription, meeting and online-meeting capture, hotkey remapping, paste into Word/Outlook without squiggles. Available on the [releases page](https://github.com/NIKITANDRRR/voicebuttonwindows/releases), marked **Pre-release**.
+- **Lightweight — "just the button" (VoiceButton Lite, v1.7.0-lite)** — dictation only: F9 → speak → text pastes, F10 = continuous mode. 57 MB, same engine and accuracy, nothing extra in the menu or the bundle. Safe to give to anyone.
+- **Full (v1.7.0)** — everything: file transcription, meeting and online-meeting capture, hotkey remapping, paste into Word/Outlook without squiggles, model/engine/mic choice, history, help, RU/EN interface. Released only after a green release gate (`docs/releases/RELEASE_PROCESS.md`).
+- **Previous stable (v1.6.0)** — no conversation recording; for those who want the most conservative build.
 
-### Recording conversations — beta only
+All on the [releases page](https://github.com/NIKITANDRRR/voicebuttonwindows/releases).
 
-The beta adds tray items:
+### Recording conversations — full version only
+
+The full version adds tray items:
 
 - **"Transcribe file…"** — a window opens: pick a file → transcribe → save the text.
 - **"Record meeting"** — records a meeting from the microphone into a file, then transcribes it. While recording, the item reads **"Stop recording"**.

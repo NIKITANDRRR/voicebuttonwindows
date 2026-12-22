@@ -69,7 +69,7 @@ TERM_FIXES = {
 LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton.log")
 LOG_MAX_BYTES = 1_048_576  # 1 MB per file
 LOG_BACKUP_COUNT = 3       # keep last 3 rotated files (4 MB total max)
-APP_VERSION = "1.7.0b5"
+APP_VERSION = "1.7.0"
 LOG_TEXTS = False          # write dictation texts into the log (privacy: off by default)
 MEETING_DIR = os.path.join(Path.home(), "Documents", "VoiceButton", "Meetings")
 MEETING_HOTKEY = ""        # meeting record toggle key; empty = tray only
@@ -171,7 +171,7 @@ _EN = {
     "Системный по умолчанию": "System default",
     "Системный по умолчанию — {name}": "System default — {name}",
     "Текущий: {name}": "Current: {name}",
-    "Общий сигнал (ini sound): {v}": "Master (ini sound): {v}",
+    "Общий сигнал": "All beeps",
     "Сигнал начала записи": "Beep at record start",
     "Сигнал окончания записи": "Beep at record stop",
     "{K} — удерживать: диктовка, {C} — непрерывный": "{K} hold = talk, {C} = continuous",
@@ -2271,6 +2271,34 @@ def run_selftest(wav_paths, engine_override=None, device_override=None, loopback
     return 0 if report["ok"] else 1
 
 
+def _menu_tree(menu):
+    """pystray Menu -> JSON-able list of {text, enabled, checked[, items]} (separators skipped)."""
+    import pystray
+    out = []
+    for item in menu:
+        if item is pystray.Menu.SEPARATOR:
+            continue
+        node = {"text": item.text, "enabled": bool(item.enabled), "checked": bool(item.checked)}
+        sub = getattr(item, "_action", None)        # a submenu is the item's action in pystray
+        if isinstance(sub, pystray.Menu):
+            node["items"] = _menu_tree(sub)
+        out.append(node)
+    return out
+
+
+def _write_menu_dump(menu, path=None):
+    """`--menu-dump`: the exact tray tree of THIS build — what is in the tray and what is
+    not. The release gate compares it with the contract for the Lite and the full build."""
+    import json
+    path = path or os.path.join(tempfile.gettempdir(), "voicebutton-menu.json")
+    tree = _menu_tree(menu)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"version": APP_VERSION, "lite": LITE, "ui": _UI, "items": tree}, f,
+                  ensure_ascii=False, indent=1)
+    print(f"Menu dump: {path}")
+    return tree
+
+
 def acquire_single_instance_lock():
     """True if we are the only VoiceButton instance. False if one is already
     running (a second copy would double-hook hotkeys and paste every dictation
@@ -2290,9 +2318,13 @@ def main():
     import keyboard
     import sounddevice as sd
 
+    # Diagnostic run for the release gate: write the tray tree, no tray, no hooks,
+    # no single-instance lock (the real app may be running)
+    dump_menu = "--menu-dump" in sys.argv
+
     # One instance only: second launch notifies and exits (mutex lives for
     # the process lifetime, no cleanup needed)
-    if not acquire_single_instance_lock():
+    if not dump_menu and not acquire_single_instance_lock():
         import logging
         logging.basicConfig(level=logging.INFO)
         print("VoiceButton is already running (check the tray). Exiting.")
@@ -3535,14 +3567,15 @@ def main():
             if key:
                 log.info(f"{label} hotkey: {key.upper()}")
 
-    register_hotkeys()
+    if not dump_menu:
+        register_hotkeys()
 
-    if LITE:
-        log.info(f"Ready (Lite). Hold {HOTKEY.upper()} to record, "
-                 f"{CONTINUOUS_HOTKEY.upper()} toggles continuous.")
-    else:
-        log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
-                 f"{HISTORY_KEY.upper()} pastes history.")
+        if LITE:
+            log.info(f"Ready (Lite). Hold {HOTKEY.upper()} to record, "
+                     f"{CONTINUOUS_HOTKEY.upper()} toggles continuous.")
+        else:
+            log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
+                     f"{HISTORY_KEY.upper()} pastes history.")
 
     # ── Tray menu ───────────────────────────────────────────
     # Find model cache path for info display
@@ -3688,16 +3721,28 @@ def main():
                 pass
         return _toggle
 
+    def _toggle_sound(icon, item):
+        """Tray checkbox for the master switch: any beep at all (ini [feedback] sound).
+        It used to be a dead label — with sound=false the two toggles below stayed
+        greyed and the only way back on was editing the ini."""
+        global SOUND_FEEDBACK
+        SOUND_FEEDBACK = not SOUND_FEEDBACK
+        _save_ini_setting("feedback", "sound", "true" if SOUND_FEEDBACK else "false")
+        log.info(f"Sound feedback -> {'on' if SOUND_FEEDBACK else 'off'}")
+        try:
+            update_history_menu()   # rebuild: the tick and the two sub-toggles refresh
+        except Exception:
+            pass
+
     def build_beep_menu():
-        onoff = T("вкл") if SOUND_FEEDBACK else T("выкл")
         items = [
-            pystray.MenuItem(T("Общий сигнал (ini sound): {v}").format(v=onoff),
-                             None, enabled=False),
+            pystray.MenuItem(T("Общий сигнал"), _toggle_sound,
+                             checked=lambda item: SOUND_FEEDBACK),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(T("Сигнал начала записи"), _make_beep_toggle("start"),
-                             checked=lambda item: BEEP_START, enabled=SOUND_FEEDBACK),
+                             checked=lambda item: BEEP_START, enabled=lambda item: SOUND_FEEDBACK),
             pystray.MenuItem(T("Сигнал окончания записи"), _make_beep_toggle("stop"),
-                             checked=lambda item: BEEP_STOP, enabled=SOUND_FEEDBACK),
+                             checked=lambda item: BEEP_STOP, enabled=lambda item: SOUND_FEEDBACK),
         ]
         return items
 
@@ -3908,6 +3953,20 @@ def main():
         tooltip = f"VoiceButton — {engine.describe()} (CPU)"
     elif cpu_nag:
         tooltip = f"VoiceButton — {T('Режим CPU (нет GPU)')}"
+
+    if dump_menu:
+        _write_menu_dump(build_menu())
+        if getattr(sys, "frozen", False):
+            # A hard exit on purpose (frozen builds only): the dump is already on disk, and
+            # the Whisper build's CUDA/ctranslate2 teardown after a plain `return` took
+            # ~10 s and ended with exit code 9 (22.12.2026). From source main() must return
+            # normally — the unit test calls it in-process.
+            try:
+                sys.stdout.flush()
+            except Exception:
+                pass
+            os._exit(0)
+        return
 
     icon = pystray.Icon(
         "VoiceButton",
