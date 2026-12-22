@@ -247,6 +247,20 @@ def test_mic_model_matches_pretty_name_back_to_raw_endpoint():
     assert vb._mic_model("") == ""
 
 
+def test_hotkey_helpers():
+    # Tk keysym -> keyboard-library key name
+    assert vb._keysym_to_name("F9") == "f9"
+    assert vb._keysym_to_name("F12") == "f12"
+    assert vb._keysym_to_name("a") == "a"
+    assert vb._keysym_to_name("Pause") == "pause"
+    assert vb._keysym_to_name("Control_L") is None   # a modifier is not the key
+    assert vb._keysym_to_name("№") is None           # unsupported
+    # combos come out in canonical modifier order
+    assert vb._combo_str({"shift", "ctrl"}, "f9") == "ctrl+shift+f9"
+    assert vb._combo_str({"alt", "ctrl"}, "f10") == "ctrl+alt+f10"
+    assert vb._combo_str(set(), "f9") == "f9"
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

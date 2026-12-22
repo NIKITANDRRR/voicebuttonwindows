@@ -133,6 +133,24 @@ _EN = {
     "Закрыть": "Close",
     "Страница релизов": "Releases page",
     "Папка расшифровок": "Transcripts folder",
+    # hotkey dialog
+    "Горячие клавиши…": "Hotkeys…",
+    "VoiceButton — горячие клавиши": "VoiceButton — hotkeys",
+    "Горячие клавиши": "Hotkeys",
+    "Щёлкните по полю и нажмите клавишу — Ctrl, Shift или Alt можно удерживать (Ctrl+Shift+F9).":
+        "Click a field, then press a key — Ctrl, Shift or Alt may be held (Ctrl+Shift+F9).",
+    "Удерживать: диктовка": "Hold to talk",
+    "Вставить из истории": "Paste from history",
+    "Запись встречи": "Record meeting",
+    "Запись онлайн-встречи": "Record online meeting",
+    "нажмите клавишу...": "press a key...",
+    "Эта клавиша не поддерживается — F1–F12, Pause, Insert, буква...":
+        "This key is not supported — F1–F12, Pause, Insert, a letter...",
+    "{k} уже занято другой командой": "{k} is already used by another action",
+    "Клавиши должны быть разными": "The keys must be different",
+    "Клавиша диктовки не может быть пустой": "The dictation key cannot be empty",
+    "Сохранить": "Save",
+    "Отмена": "Cancel",
     "Документация": "Documentation",
     # words
     "вкл": "on",
@@ -1053,6 +1071,202 @@ def _mic_model(name):
     ln = (name or "").lower()
     p = ln.rfind("(")
     return (ln[p + 1:].rstrip(")").strip()) if p >= 0 else ln.strip()
+
+
+# ── Hotkey remapping (tray → Горячие клавиши…) ───────────
+# A hotkey is a single key ("f9") or a combo ("ctrl+shift+f9"). The picker
+# dialog lets the user click a field and press the new key; the choice is saved
+# to [hotkeys] of voicebutton.ini and the hooks are rebound live.
+KEY_SPECIAL = {
+    "Prior": "page up", "Next": "page down", "Pause": "pause", "Break": "pause",
+    "Scroll_Lock": "scroll lock", "Caps_Lock": "caps lock", "Num_Lock": "num lock",
+    "Insert": "insert", "Delete": "delete", "Home": "home", "End": "end",
+    "Tab": "tab", "BackSpace": "backspace", "Return": "enter", "Escape": "esc",
+    "space": "space", "Print": "print screen", "Menu": "apps",
+}
+KEY_MOD_KEYSYM = {"Control_L": "ctrl", "Control_R": "ctrl", "Shift_L": "shift", "Shift_R": "shift",
+                  "Alt_L": "alt", "Alt_R": "alt", "Meta_L": "windows", "Meta_R": "windows",
+                  "Super_L": "windows", "Super_R": "windows", "Win_L": "windows", "Win_R": "windows"}
+MOD_ORDER = ("ctrl", "shift", "alt", "windows")
+
+
+def _keysym_to_name(keysym):
+    """Tk keysym → keyboard-library key name ('F9' → 'f9')."""
+    if not keysym or keysym in KEY_MOD_KEYSYM:
+        return None
+    if keysym in KEY_SPECIAL:
+        return KEY_SPECIAL[keysym]
+    if len(keysym) >= 2 and keysym[0] == "F" and keysym[1:].isdigit():
+        return keysym.lower()
+    if len(keysym) == 1 and keysym.isascii() and keysym.isalnum():
+        return keysym.lower()
+    return None
+
+
+def _combo_str(mods, key):
+    """Build 'ctrl+shift+f9' in canonical modifier order."""
+    ordered = [m for m in MOD_ORDER if m in mods]
+    return "+".join(ordered + [key])
+
+
+def bind_combo_hotkey(name, on_down, on_up=None):
+    """Bind a combo like ctrl+shift+f9 with our own hold tracking.
+
+    keyboard.add_hotkey(trigger_on_release=True) does not fire on release for
+    combos, so push-to-talk never stopped. Here: down = the main key pressed
+    while all modifiers are held; up = the main key or any modifier released.
+    """
+    parts = [x.strip().lower() for x in name.split("+") if x.strip()]
+    mods, key = parts[:-1], parts[-1]
+    import keyboard as _kb
+    st = {"down": False}
+
+    def _press(e):
+        if st["down"]:
+            return
+        try:
+            if all(_kb.is_pressed(m) for m in mods):
+                st["down"] = True
+                on_down()
+        except Exception:
+            log.exception("combo press")
+
+    def _release(e):
+        if st["down"] and (getattr(e, "name", None) == key or getattr(e, "name", None) in mods):
+            st["down"] = False
+            if on_up:
+                try:
+                    on_up()
+                except Exception:
+                    log.exception("combo release")
+
+    _kb.on_press_key(key, _press, suppress=False)
+    for k in dict.fromkeys([key] + mods):
+        _kb.on_release_key(k, _release, suppress=False)
+    log.info(f"Hotkey combo: {name} (key={key}, mods={mods})")
+    return st
+
+
+def show_hotkey_dialog(current):
+    """Pick the hotkeys: click a field, then press a key (Ctrl/Shift/Alt allowed).
+
+    Returns {'ptt','continuous','history','meeting','online','help'} or None.
+    An optional key is cleared with its ✕ button (empty = tray only).
+    """
+    import tkinter as tk
+    from tkinter import ttk
+
+    rows = [("ptt", T("Удерживать: диктовка"), False),
+            ("continuous", T("Непрерывный режим"), False),
+            ("history", T("Вставить из истории"), False),
+            ("meeting", T("Запись встречи"), True),
+            ("online", T("Запись онлайн-встречи"), True),
+            ("help", T("Справка"), True)]
+    picked = dict(current)
+    waiting = {"slot": None}
+    held = set()
+    result = {"value": None}
+
+    root = tk.Tk()
+    root.title(T("VoiceButton — горячие клавиши"))
+    root.resizable(False, False)
+    root.attributes("-topmost", True)
+
+    tk.Label(root, text=T("Горячие клавиши"), font=("Segoe UI", 12, "bold")).pack(pady=(14, 2))
+    tk.Label(root, text=T("Щёлкните по полю и нажмите клавишу — Ctrl, Shift или Alt можно "
+                          "удерживать (Ctrl+Shift+F9)."),
+             font=("Segoe UI", 9), fg="gray").pack(pady=(0, 8))
+
+    frame = tk.Frame(root)
+    frame.pack(fill="x", padx=16)
+    buttons = {}
+
+    def refresh():
+        for slot, _title, _opt in rows:
+            if waiting["slot"] == slot:
+                mods = [m for m in MOD_ORDER if m in held]
+                txt = ("+".join(mods + ["..."]) if mods else T("нажмите клавишу...")).upper()
+            else:
+                txt = picked[slot].upper() if picked[slot] else "—"
+            buttons[slot].config(text=txt)
+
+    def start_capture(slot):
+        waiting["slot"] = slot
+        held.clear()
+        refresh()
+        root.focus_force()
+
+    for slot, title, optional in rows:
+        row = tk.Frame(frame)
+        row.pack(fill="x", pady=3)
+        tk.Label(row, text=title, width=28, anchor="w").pack(side="left")
+        b = tk.Button(row, width=22, text=(picked[slot].upper() if picked[slot] else "—"),
+                      command=lambda s=slot: start_capture(s))
+        b.pack(side="left")
+        buttons[slot] = b
+        if optional:
+            tk.Button(row, text="✕", width=2,
+                      command=lambda s=slot: (picked.__setitem__(s, ""), refresh())
+                      ).pack(side="left", padx=(4, 0))
+
+    err = tk.Label(root, text="", fg="#b00020", font=("Segoe UI", 9))
+    err.pack(pady=(6, 0))
+
+    def on_key(event):
+        if waiting["slot"] is None:
+            return None
+        ks = event.keysym
+        if ks in KEY_MOD_KEYSYM:
+            held.add(KEY_MOD_KEYSYM[ks])
+            refresh()
+            return "break"
+        name = _keysym_to_name(ks)
+        if not name:
+            err.config(text=T("Эта клавиша не поддерживается — F1–F12, Pause, Insert, буква..."))
+            return "break"
+        combo = _combo_str(held, name)
+        slot = waiting["slot"]
+        if combo in {v for k, v in picked.items() if k != slot}:
+            err.config(text=T("{k} уже занято другой командой").format(k=combo.upper()))
+            return "break"
+        picked[slot] = combo
+        waiting["slot"] = None
+        held.clear()
+        err.config(text="")
+        refresh()
+        return "break"
+
+    def on_key_release(event):
+        if event.keysym in KEY_MOD_KEYSYM:
+            held.discard(KEY_MOD_KEYSYM[event.keysym])
+            if waiting["slot"] is not None:
+                refresh()
+
+    root.bind("<KeyPress>", on_key)
+    root.bind("<KeyRelease>", on_key_release)
+
+    def ok():
+        used = [v for v in picked.values() if v]
+        if len(set(used)) != len(used):
+            err.config(text=T("Клавиши должны быть разными"))
+            return
+        if not picked["ptt"]:
+            err.config(text=T("Клавиша диктовки не может быть пустой"))
+            return
+        result["value"] = dict(picked)
+        root.destroy()
+
+    btns = tk.Frame(root)
+    btns.pack(pady=12)
+    ttk.Button(btns, text=T("Сохранить"), command=ok).pack(side="left", padx=4)
+    ttk.Button(btns, text=T("Отмена"), command=lambda: root.destroy()).pack(side="left", padx=4)
+
+    root.update_idletasks()
+    w, h = root.winfo_width(), root.winfo_height()
+    root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 2}")
+
+    root.mainloop()
+    return result["value"]
 
 
 _load_config_file()
@@ -3159,7 +3373,7 @@ def main():
     # in the keyboard listener thread and would otherwise be silently swallowed)
     # logs its entry and error instead of killing the hotkeys.
     def _safe_hotkey(name, fn, log_each=True):
-        def _wrapped(event):
+        def _wrapped(event=None):   # combos call it without an event
             try:
                 if log_each:
                     log.info(f"[hotkey] {name}")
@@ -3168,19 +3382,43 @@ def main():
                 log.error(f"Hotkey handler {name} failed: {e}", exc_info=True)
         return _wrapped
 
-    keyboard.on_press_key(HOTKEY, _safe_hotkey("ptt-press", on_press, log_each=False), suppress=False)
-    keyboard.on_release_key(HOTKEY, _safe_hotkey("ptt-release", on_release), suppress=False)
-    keyboard.on_press_key(CONTINUOUS_HOTKEY, _safe_hotkey("continuous", on_continuous), suppress=False)
-    keyboard.on_press_key(HISTORY_KEY, _safe_hotkey("history", on_history), suppress=False)
-    if MEETING_HOTKEY:
-        keyboard.on_press_key(MEETING_HOTKEY, _safe_hotkey("meeting", on_meeting_toggle), suppress=False)
-        log.info(f"Meeting hotkey: {MEETING_HOTKEY.upper()}")
-    if ONLINE_HOTKEY:
-        keyboard.on_press_key(ONLINE_HOTKEY, _safe_hotkey("online", on_online_toggle), suppress=False)
-        log.info(f"Online meeting hotkey: {ONLINE_HOTKEY.upper()}")
-    if HELP_HOTKEY:
-        keyboard.on_press_key(HELP_HOTKEY, _safe_hotkey("help", on_help), suppress=False)
-        log.info(f"Help hotkey: {HELP_HOTKEY.upper()}")
+    def register_hotkeys():
+        """(Re)bind the hotkeys to the current values. A single key goes through
+        keyboard.on_press_key, a combo (ctrl+shift+f9) through bind_combo_hotkey()."""
+        try:
+            keyboard.unhook_all()
+        except Exception:
+            pass
+
+        def _bind(name, down, up=None):
+            if not name:
+                return
+            if "+" in name:
+                try:
+                    bind_combo_hotkey(name, down, up)
+                except Exception as e:
+                    log.error(f"Hotkey '{name}' not registered: {e}")
+                return
+            try:
+                keyboard.on_press_key(name, down, suppress=False)
+                if up:
+                    keyboard.on_release_key(name, up, suppress=False)
+            except Exception as e:
+                log.error(f"Hotkey '{name}' not registered: {e}")
+
+        _bind(HOTKEY, _safe_hotkey("ptt-press", on_press, log_each=False),
+              _safe_hotkey("ptt-release", on_release))
+        _bind(CONTINUOUS_HOTKEY, _safe_hotkey("continuous", on_continuous))
+        _bind(HISTORY_KEY, _safe_hotkey("history", on_history))
+        _bind(MEETING_HOTKEY, _safe_hotkey("meeting", on_meeting_toggle))
+        _bind(ONLINE_HOTKEY, _safe_hotkey("online", on_online_toggle))
+        _bind(HELP_HOTKEY, _safe_hotkey("help", on_help))
+        for label, key in (("Meeting", MEETING_HOTKEY), ("Online meeting", ONLINE_HOTKEY),
+                           ("Help", HELP_HOTKEY)):
+            if key:
+                log.info(f"{label} hotkey: {key.upper()}")
+
+    register_hotkeys()
 
     log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
              f"{HISTORY_KEY.upper()} pastes history.")
@@ -3218,6 +3456,37 @@ def main():
             if idx < len(history["items"]):
                 paste_text(history["items"][idx])
         return _paste
+
+    def _choose_hotkeys(icon, item):
+        """Tray → Горячие клавиши…: pick new keys in a dialog, save them to the ini
+        and rebind the hooks at once (no restart — the model stays loaded)."""
+        global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, MEETING_HOTKEY, ONLINE_HOTKEY, HELP_HOTKEY
+        try:
+            keyboard.unhook_all()   # a key pressed in the dialog must not start a recording
+        except Exception:
+            pass
+        try:
+            picked = show_hotkey_dialog({"ptt": HOTKEY, "continuous": CONTINUOUS_HOTKEY,
+                                         "history": HISTORY_KEY, "meeting": MEETING_HOTKEY,
+                                         "online": ONLINE_HOTKEY, "help": HELP_HOTKEY})
+            if picked:
+                HOTKEY = picked["ptt"]
+                CONTINUOUS_HOTKEY = picked["continuous"]
+                HISTORY_KEY = picked["history"]
+                MEETING_HOTKEY = picked["meeting"]
+                ONLINE_HOTKEY = picked["online"]
+                HELP_HOTKEY = picked["help"]
+                for k in ("ptt", "continuous", "history", "meeting", "online", "help"):
+                    _save_ini_setting("hotkeys", k, picked[k])
+                log.info(f"Hotkeys changed: {HOTKEY} / {CONTINUOUS_HOTKEY} / {HISTORY_KEY} / "
+                         f"{MEETING_HOTKEY} / {ONLINE_HOTKEY} / {HELP_HOTKEY}")
+        except Exception:
+            log.exception("Hotkey dialog failed")
+        register_hotkeys()
+        try:
+            update_history_menu()   # the header lines name the keys
+        except Exception:
+            pass
 
     def _restart_app(icon):
         """Spawn a replacement instance and exit this one. No hook race:
@@ -3477,6 +3746,7 @@ def main():
             pystray.MenuItem(T("Запускать с Windows"), on_autostart_toggle,
                              checked=lambda item: autostart_enabled()),
             pystray.MenuItem(T("Язык"), pystray.Menu(*build_language_menu())),
+            pystray.MenuItem(T("Горячие клавиши…"), _choose_hotkeys),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(T("Открыть настройки (voicebutton.ini)"), on_open_settings),
             pystray.MenuItem(T("Перезапустить"), lambda icon, item: _restart_app(icon)),
