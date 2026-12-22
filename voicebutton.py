@@ -1042,6 +1042,19 @@ def _pretty_mic_name(name):
     return clean
 
 
+def _mic_model(name):
+    """Vendor/model string inside the last (...) of a device name.
+
+    MME truncates names to 31 chars (no closing paren), WDM-KS hands-free
+    endpoints carry a driver path and CRLF inside the parens — both still map
+    to the same model string: "baseus bowie h1s". Used to match a saved ini
+    name (which may be the pretty "Hands-Free (...)") back to the raw endpoint.
+    """
+    ln = (name or "").lower()
+    p = ln.rfind("(")
+    return (ln[p + 1:].rstrip(")").strip()) if p >= 0 else ln.strip()
+
+
 _load_config_file()
 _UI = resolve_ui_language()
 
@@ -1523,8 +1536,9 @@ def _find_gigaam_local(model_name):
     except Exception:
         return None
     cands = []
-    if MODEL_CACHE_DIR and gigaam_dir(model_name):
-        cands.append(gigaam_dir(model_name))
+    if MODEL_CACHE_DIR:
+        cands.append(MODEL_CACHE_DIR)                 # flat: cache_dir holds the model files itself
+        cands.append(os.path.join(MODEL_CACHE_DIR, model_name))
     cands.append(os.path.join(_gigaam_cache_root(), model_name))
     hub = os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "hub",
                        "models--" + repo_id.replace("/", "--"), "snapshots")
@@ -2169,7 +2183,8 @@ def main():
             return {"Windows WDM-KS": 0, "Windows WASAPI": 1,
                     "Windows DirectSound": 2, "MME": 3}.get(name, 99)
 
-        _skip = ("переназнач", "remap", "vb-audio", "cable", "virtual", "steam")
+        _skip = ("переназнач", "remap", "первичный драйвер", "primary sound",
+                 "vb-audio", "cable", "virtual", "vdvad", "steam")
         try:
             devs = sd.query_devices()
         except Exception:
@@ -2186,7 +2201,11 @@ def main():
         pref = []
         if MIC_DEVICE and isinstance(MIC_DEVICE, str):
             pl = MIC_DEVICE.strip().lower()
-            pref = [(i, n) for (i, n) in inputs if pl in n.lower()]
+            pmodel = _mic_model(MIC_DEVICE)
+            # the ini value may be the pretty "Hands-Free (Baseus Bowie H1s)" —
+            # match the raw endpoint by its model string then
+            pref = [(i, n) for (i, n) in inputs
+                    if pl in n.lower() or (pmodel and pmodel in _mic_model(n))]
             if not pref:
                 log.warning(f"Mic '{MIC_DEVICE}' not found — trying system default / other inputs")
         pref.sort(key=lambda t: (_api_prio(t[0]), t[0]))
@@ -2959,16 +2978,36 @@ def main():
             log.warning(f"Clipboard read failed (non-text data?) — will not restore: {e}")
 
         lcid = paste_lcid()
+        copied = False
+        how = "none"
         try:
-            ok = clipboard_set_rich(text, lcid, PASTE_FORMAT)
-            if not ok:
-                ok = clipboard_set_text(text, lcid)
+            if (PASTE_FORMAT or "auto") != "text":
+                copied = clipboard_set_rich(text, lcid, PASTE_FORMAT)
+                if copied:
+                    how = "html+text"
+            if not copied:
+                copied = bool(lcid) and clipboard_set_text(text, lcid)
+                if copied:
+                    how = "text+locale"
+            if not copied:
+                pyperclip.copy(text)
+                copied = True
+                how = "pyperclip"
+                if lcid:
+                    log.warning("clipboard locale not set — Word/Outlook may spell-check the text as English")
         except Exception as e:
-            log.warning(f"Native clipboard set failed: {e}")
-            ok = False
-        if not ok:
-            pyperclip.copy(text)
-        time.sleep(0.08)
+            log.error(f"clipboard copy failed: {e}")
+        # the clipboard must still hold OUR text when Ctrl+V goes out: another
+        # app may have replaced it in between — then pasting would insert junk
+        got = clipboard_get_text() if copied else None
+        if got is None or got.strip() != text.strip():
+            log.error(f"paste aborted: clipboard is locked or holds foreign text "
+                      f"(got {0 if got is None else len(got)} chars, want {len(text)})")
+            play_beep(220, 0.25)
+            set_tray(False, "Clipboard busy")
+            return
+        log.info(f"paste: via {how} (format={PASTE_FORMAT}), {len(text)} chars, lcid={lcid}")
+        time.sleep(0.05)
 
         def _send_and_restore():
             try:
@@ -3300,18 +3339,13 @@ def main():
         Junk endpoints (remap / primary driver / line-in) are hidden.
         """
         _junk = ("переназнач", "remap", "первичный драйвер", "primary sound",
-                 "vb-audio", "cable", "virtual", "steam")
+                 "vb-audio", "cable", "virtual", "vdvad", "steam")
 
         def _is_line(name):
             ln = name.strip().lower()
             return ln.startswith("линия") or ln.startswith("line ")
 
-        def _model(name):
-            # text inside the LAST (...) — the vendor/model id; truncated MME
-            # names have no closing paren, so take the tail after the last "("
-            ln = name.lower()
-            p = ln.rfind("(")
-            return (ln[p + 1:].rstrip(")").strip()) if p >= 0 else ln.strip()
+        _model = _mic_model  # one matcher for the menu and for ensure_stream()
 
         def _prio(i):
             try:
@@ -3366,7 +3400,8 @@ def main():
             if name == mic_state["name"] and not mic_state["is_default"]:
                 items.append(pystray.MenuItem(_pretty_mic_name(name)[:48] + "  " + T("(текущий)"), None, enabled=False))
             else:
-                items.append(pystray.MenuItem(_pretty_mic_name(name)[:48], _make_ini_switch("audio", "mic", name)))
+                items.append(pystray.MenuItem(_pretty_mic_name(name)[:48],
+                                               _make_ini_switch("audio", "mic", _pretty_mic_name(name))))
         return items
 
     def build_engine_menu():

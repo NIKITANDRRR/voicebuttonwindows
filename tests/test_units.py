@@ -237,6 +237,16 @@ def test_pretty_mic_name():
         "Микрофон (Realtek High Definition Audio)"
 
 
+def test_mic_model_matches_pretty_name_back_to_raw_endpoint():
+    # a saved ini value may be the pretty "Hands-Free (...)" — the model string
+    # is what maps it back to the raw WDM-KS endpoint
+    assert vb._mic_model("Hands-Free (Baseus Bowie H1s)") == "baseus bowie h1s"
+    assert vb._mic_model("BTHHFENUM\\BthHFEnum\\8&abc&0&1 ;(Baseus Bowie H1s)") == "baseus bowie h1s"
+    assert vb._mic_model("Микрофон (Realtek High Definition Audio)") == "realtek high definition audio"
+    assert vb._mic_model("Jabra Speak 710") == "jabra speak 710"  # no parens -> whole name
+    assert vb._mic_model("") == ""
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
