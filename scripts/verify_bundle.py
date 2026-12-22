@@ -9,29 +9,41 @@ provider DLL and capability files at session creation, onnx-asr -> .onnx
 feature extractors. A green build log says nothing about those. This reads the
 CArchive TOC and asserts they are packed.
 
-The variant comes from the file name (*-cpu.exe = CPU release):
-  every build  ctranslate2.dll, onnxruntime core, silero VAD, GigaAM feature extractor,
-               _portaudiowpatch.*.pyd (WASAPI loopback for the online-meeting capture)
-  GPU builds   cublas64_12.dll, cublasLt64_12.dll, cudart64_12.dll
-  CPU build    none of the CUDA DLLs (that is what makes it 6x smaller)
+The variant comes from the file name:
+  every build      onnxruntime core, silero VAD (own ORT session for GigaAM), GigaAM feature extractor
+  cpu / medium     + ctranslate2.dll, _portaudiowpatch.*.pyd (WASAPI loopback for the online-meeting capture)
+  medium (GPU)     + cublas64_12.dll, cublasLt64_12.dll, cudart64_12.dll
+  cpu              none of the CUDA DLLs (that is what makes it 6x smaller)
+  lite             none of the above: no CUDA, no ctranslate2, no faster_whisper, no PyAV,
+                  no loopback — and that absence is asserted, not assumed
 """
 import os
+import re
 import sys
 
 from PyInstaller.archive.readers import CArchiveReader
 
 ALWAYS = [
-    "ctranslate2.dll",
     "onnxruntime_pybind11_state.pyd",
     "onnxruntime_providers_shared.dll",
-    "silero_vad_v6.onnx",     # faster-whisper VAD (Whisper path + GigaAM speech_spans)
+    "silero_vad_v6.onnx",     # Silero VAD: our own ORT session (GigaAM speech_spans) + Whisper's vad_filter
     "gigaam_v4.onnx",         # onnx-asr feature extractor for GigaAM v3/v4
+]
+FULL_ONLY = [
+    "ctranslate2.dll",        # faster-whisper: the Whisper engine + mp3/m4a decoding
     "_portaudiowpatch",       # PyAudioWPatch C extension: static PortAudio with WASAPI loopback (F2)
 ]
+# must be absent from the Lite bundle (the PyAV package shows up as "av\\..." and "av-<ver>.dist-info")
+LITE_ABSENT = ["ctranslate2", "faster_whisper", "_portaudiowpatch", "pyaudiowpatch"]
 # located by two substrings: distribution metadata of onnx-asr — its __init__
 # reads the version through importlib.metadata at import time
 ALWAYS_PAIRS = [("onnx_asr", "dist-info")]
 CUDA = ["cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll"]
+
+
+def _is_av(name):
+    p = name.replace("/", "\\").lower()
+    return p == "av" or p.startswith("av\\") or bool(re.match(r"av-[\d.]+\.dist-info", p))
 
 
 def verify(path):
@@ -39,10 +51,12 @@ def verify(path):
     r = CArchiveReader(path)
     names = list(r.toc.keys())
     size_mb = os.path.getsize(path) / 1048576
-    is_cpu = os.path.basename(path).lower().endswith("-cpu.exe")
-    print(f"\n{path}: {size_mb:.0f} MB, {len(names)} entries in CArchive TOC, "
-          f"variant={'cpu' if is_cpu else 'gpu'}")
-    need = ALWAYS + ([] if is_cpu else CUDA)
+    base = os.path.basename(path).lower()
+    is_cpu = base.endswith("-cpu.exe")
+    is_lite = base.endswith("-lite.exe")
+    variant = "lite" if is_lite else ("cpu" if is_cpu else "gpu")
+    print(f"\n{path}: {size_mb:.0f} MB, {len(names)} entries in CArchive TOC, variant={variant}")
+    need = ALWAYS + ([] if is_lite else FULL_ONLY) + ([] if (is_cpu or is_lite) else CUDA)
     for n in need:
         hit = [x for x in names if n in x]
         print(f"  {n:34s} {'OK' if hit else 'MISSING'}")
@@ -51,9 +65,15 @@ def verify(path):
         hit = [x for x in names if a in x and b in x]
         print(f"  {a + ' ' + b:34s} {'OK' if hit else 'MISSING'}")
         failed |= not hit
-    if is_cpu:
+    if is_cpu or is_lite:
         left = [x for x in names if any(c in x for c in CUDA) or "cudnn" in x.lower()]
-        print(f"  {'(CPU build) CUDA DLLs absent':34s} {'OK' if not left else 'PRESENT: ' + str(left)}")
+        label = "(Lite build) CUDA DLLs absent" if is_lite else "(CPU build) CUDA DLLs absent"
+        print(f"  {label:34s} {'OK' if not left else 'PRESENT: ' + str(left)}")
+        failed |= bool(left)
+    if is_lite:
+        left = [x for x in names if any(s in x.lower() for s in LITE_ABSENT) or _is_av(x)]
+        print(f"  {'(Lite build) whisper/PyAV/loopback absent':34s} "
+              f"{'OK' if not left else 'PRESENT: ' + str(left[:4])}")
         failed |= bool(left)
     extra = [x for x in names if "nvrtc" in x.lower() or "nvblas" in x.lower()]
     if extra:

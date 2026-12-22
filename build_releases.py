@@ -7,14 +7,18 @@ script patches before each PyInstaller run (and restores afterwards):
                                no CUDA runtime inside (100 MB)
   dist/voicebutton-medium.exe  for NVIDIA owners who prefer Whisper: medium on CUDA,
                                any language, with the CUDA runtime bundled (~790 MB)
+  dist/voicebutton-lite.exe    VoiceButton Lite — just the button: F9 dictation, F10
+                               continuous, mic choice. GigaAM only; faster-whisper,
+                               PyAV and the loopback library are left out (~1/3 smaller)
 
 In git there is nothing to branch: one commit, one tag, one GitHub Release
 with the EXEs attached. (large-v3 is still selectable in the tray "Model" menu
 of the GPU build; it is not shipped as a separate file any more.)
 
 Usage (project venv):
-  .venv\\Scripts\\python.exe build_releases.py                  # both
+  .venv\\Scripts\\python.exe build_releases.py                  # all three
   .venv\\Scripts\\python.exe build_releases.py cpu              # builds whose name contains "cpu"
+  .venv\\Scripts\\python.exe build_releases.py lite             # the Lite build only
   .venv\\Scripts\\python.exe build_releases.py --distpath dist_staging
         # build elsewhere while voicebutton-medium.exe is still running from dist\\
 """
@@ -29,10 +33,13 @@ ROOT = Path(__file__).parent
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
 SRC = ROOT / "voicebutton.py"
 
-# name, MODEL_SIZE, ENGINE (code default before the ini), output file, spec variant
+# name, MODEL_SIZE, ENGINE (code default before the ini), output file, spec variant, Lite
 BUILDS = [
-    ("cpu",    "medium",    "gigaam", "voicebutton-cpu.exe",    "cpu"),
-    ("medium", "medium",    "auto",   "voicebutton-medium.exe", "gpu"),
+    ("cpu",    "medium", "gigaam", "voicebutton-cpu.exe",    "cpu",  False),
+    ("medium", "medium", "auto",   "voicebutton-medium.exe", "gpu",  False),
+    # Lite: just the button — F9 dictation + F10 continuous + mic choice; GigaAM only,
+    # faster-whisper/PyAV/loopback left out of the bundle
+    ("lite",   "medium", "gigaam", "voicebutton-lite.exe",   "lite", True),
 ]
 
 
@@ -79,6 +86,22 @@ def current(name: str) -> str:
     return m.group(1)
 
 
+def current_bool(name: str) -> bool:
+    """Current `NAME = True/False` value in voicebutton.py."""
+    return bool(re.search(rf'^{name}\s*=\s*True\b', SRC.read_text(encoding="utf-8"), re.MULTILINE))
+
+
+def patch_bool(name: str, value: bool) -> None:
+    """Set `NAME = True/False` in voicebutton.py."""
+    text = SRC.read_text(encoding="utf-8")
+    if not re.search(rf'^{name}\s*=\s*(True|False)\b', text, re.MULTILINE):
+        raise RuntimeError(f"{name} not found in voicebutton.py")
+    SRC.write_text(
+        re.sub(rf'^{name}\s*=\s*(True|False)\b', f"{name} = {value}", text, count=1, flags=re.MULTILINE),
+        encoding="utf-8",
+    )
+
+
 def main():
     if not PY.exists():
         print(f"ERROR: Python not found at {PY}")
@@ -98,16 +121,21 @@ def main():
     if not builds:
         raise SystemExit(f"No build matches {wanted}. Known: {[b[0] for b in BUILDS]}")
 
-    restore = {name: current(name) for name in ("MODEL_SIZE", "ENGINE")}
+    restore = {name: current(name) for name in ("MODEL_SIZE", "ENGINE", "APP_VERSION")}
+    restore_lite = current_bool("LITE")
     try:
-        for _name, model, eng, out_name, variant in builds:
+        for _name, model, eng, out_name, variant, lite in builds:
             patch_setting("MODEL_SIZE", model)
             patch_setting("ENGINE", eng)
+            patch_bool("LITE", lite)
+            if lite:
+                patch_setting("APP_VERSION", restore["APP_VERSION"] + "-lite")
             build(out_name, variant, dist)
     finally:
         for name, value in restore.items():
             patch_setting(name, value)
-    print(f"\nAll builds complete in {dist}  (restored {restore})")
+        patch_bool("LITE", restore_lite)
+    print(f"\nAll builds complete in {dist}  (restored {dict(restore, LITE=restore_lite)})")
 
 
 if __name__ == "__main__":

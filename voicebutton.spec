@@ -12,7 +12,14 @@ from PyInstaller.utils.hooks import (
 # VOICEBUTTON_VARIANT=cpu builds the CPU release: GigaAM engine by default and
 # NO CUDA runtime in the bundle (~0.5 GB smaller). Any other value (or unset)
 # builds the GPU release with the CUDA runtime below. Set by build_releases.py.
-CPU_VARIANT = os.environ.get("VOICEBUTTON_VARIANT", "").lower() == "cpu"
+#
+# VOICEBUTTON_VARIANT=lite builds VoiceButton Lite: just the button (F9 dictation
+# + F10 continuous + mic choice), GigaAM only. faster-whisper, ctranslate2, PyAV
+# and pyaudiowpatch are left out of that bundle, so the Silero VAD model that
+# normally ships inside faster-whisper/assets is packed on its own into assets/.
+_variant = os.environ.get("VOICEBUTTON_VARIANT", "").lower()
+CPU_VARIANT = _variant == "cpu"
+LITE_VARIANT = _variant == "lite"
 
 # ── CUDA 12 runtime DLLs ──────────────────────────────────────────────────
 # ctranslate2 loads cuBLAS LAZILY (at first transcribe, not at import), so
@@ -34,7 +41,7 @@ def _nvidia_dll(name):
     return (hits[0], '.')
 
 
-cuda_binaries = [] if CPU_VARIANT else [
+cuda_binaries = [] if (CPU_VARIANT or LITE_VARIANT) else [
     _nvidia_dll('cublas64_12.dll'),
     _nvidia_dll('cublasLt64_12.dll'),
     _nvidia_dll('cudart64_12.dll'),
@@ -57,16 +64,15 @@ a = Analysis(
     ['voicebutton.py'],
     pathex=[],
     binaries=cuda_binaries + onnx_binaries,
-    datas=[
+    datas=([
+        # Lite: faster-whisper is excluded, so its Silero VAD model ships on its own
+        (os.path.join(SPECPATH, '.venv', 'Lib', 'site-packages', 'faster_whisper', 'assets', 'silero_vad_v6.onnx'), 'assets'),
+    ] if LITE_VARIANT else [
         (os.path.join(SPECPATH, '.venv', 'Lib', 'site-packages', 'faster_whisper', 'assets'), 'faster_whisper\\assets'),
-    ] + onnx_datas,
+    ]) + onnx_datas,
     hiddenimports=[
-        'faster_whisper',
         'onnx_asr',
         'onnxruntime',
-        # imported lazily inside start_online(); its static PortAudio lives in
-        # _portaudiowpatch.*.pyd (next to sounddevice's libportaudio64bit.dll)
-        'pyaudiowpatch',
         'huggingface_hub',
         'keyboard',
         'sounddevice',
@@ -79,11 +85,17 @@ a = Analysis(
         'PIL.ImageDraw',
         'ctypes',
         'threading',
-    ] + collect_submodules("onnx_asr"),
+    ] + ([] if LITE_VARIANT else [
+        'faster_whisper',
+        # imported lazily inside start_online(); its static PortAudio lives in
+        # _portaudiowpatch.*.pyd (next to sounddevice's libportaudio64bit.dll)
+        'pyaudiowpatch',
+    ]) + collect_submodules("onnx_asr"),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # Lite leaves the Whisper stack out on purpose (safety net for transitive imports)
+    excludes=(['faster_whisper', 'ctranslate2', 'av', 'pyaudiowpatch'] if LITE_VARIANT else []),
     noarchive=False,
     optimize=0,
 )

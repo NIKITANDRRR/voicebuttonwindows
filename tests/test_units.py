@@ -261,6 +261,24 @@ def test_hotkey_helpers():
     assert vb._combo_str(set(), "f9") == "f9"
 
 
+def test_lite_forces_gigaam_and_rejects_non_wav():
+    # the Lite bundle carries no faster-whisper: whatever the ini says, GigaAM;
+    # and there is no PyAV decoder, so only .wav files can be read
+    saved = vb.LITE
+    try:
+        vb.LITE = True
+        assert vb.resolve_engine("cuda") == "gigaam"
+        try:
+            vb.load_audio("x.mp3")
+            assert False, "Lite must refuse a non-wav file"
+        except RuntimeError as e:
+            assert "Lite" in str(e)
+        vb.LITE = False
+        assert vb.resolve_engine("cuda") == "whisper"   # full build unchanged
+    finally:
+        vb.LITE = saved
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

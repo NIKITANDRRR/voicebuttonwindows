@@ -27,6 +27,11 @@ MODEL_SIZE = "medium"       # tiny/base/small/medium/large-v2/large-v3
 # Recognition engine. "auto": GigaAM on a machine without NVIDIA, Whisper on
 # CUDA. "gigaam" / "whisper" force one (the CPU release is built with gigaam).
 ENGINE = "auto"
+# True only in the Lite build (build_releases.py patches it): just the button —
+# F9 dictation + F10 continuous + mic choice. No file/meeting/online capture, no
+# history, help, hotkey dialog; faster-whisper, PyAV and pyaudiowpatch are left
+# out of that bundle. With False nothing below changes.
+LITE = False
 GIGAAM_MODEL = "gigaam-v4-e2e-rnnt"  # onnx-asr model: Russian + English, punctuation built in
 GIGAAM_QUANT = "int8"       # int8 (~255 MB)
 DEVICE = "auto"             # "auto" (detect GPU), "cuda" or "cpu"
@@ -675,6 +680,8 @@ def load_audio(path):
     p = str(path)
     if p.lower().endswith(".wav"):
         return _read_wav16(p), SAMPLE_RATE
+    if LITE:
+        raise RuntimeError("The Lite build reads .wav files only (no mp3/m4a decoder inside).")
     from faster_whisper.audio import decode_audio
     return decode_audio(p, sampling_rate=SAMPLE_RATE), SAMPLE_RATE
 
@@ -958,6 +965,8 @@ class GigaAMEngine:
 
 def resolve_engine(device):
     """ENGINE 'auto' -> GigaAM on CPU, Whisper on CUDA; explicit value wins."""
+    if LITE:
+        return "gigaam"     # the Lite bundle carries no faster-whisper at all
     if ENGINE == "auto":
         return "gigaam" if device == "cpu" else "whisper"
     return ENGINE
@@ -3515,6 +3524,8 @@ def main():
         _bind(HOTKEY, _safe_hotkey("ptt-press", on_press, log_each=False),
               _safe_hotkey("ptt-release", on_release))
         _bind(CONTINUOUS_HOTKEY, _safe_hotkey("continuous", on_continuous))
+        if LITE:
+            return              # the Lite build is just the button
         _bind(HISTORY_KEY, _safe_hotkey("history", on_history))
         _bind(MEETING_HOTKEY, _safe_hotkey("meeting", on_meeting_toggle))
         _bind(ONLINE_HOTKEY, _safe_hotkey("online", on_online_toggle))
@@ -3526,8 +3537,12 @@ def main():
 
     register_hotkeys()
 
-    log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
-             f"{HISTORY_KEY.upper()} pastes history.")
+    if LITE:
+        log.info(f"Ready (Lite). Hold {HOTKEY.upper()} to record, "
+                 f"{CONTINUOUS_HOTKEY.upper()} toggles continuous.")
+    else:
+        log.info(f"Ready. Hold {HOTKEY.upper()} to record, {CONTINUOUS_HOTKEY.upper()} toggles continuous, "
+                 f"{HISTORY_KEY.upper()} pastes history.")
 
     # ── Tray menu ───────────────────────────────────────────
     # Find model cache path for info display
@@ -3820,6 +3835,21 @@ def main():
         return items
 
     def build_menu():
+        if LITE:
+            # just the button: which mic, whether it beeps, the ini, exit
+            return pystray.Menu(
+                pystray.MenuItem("VoiceButton Lite", None, enabled=False),
+                pystray.MenuItem(T("{K} — удерживать: диктовка, {C} — непрерывный").format(
+                    K=HOTKEY.upper(), C=CONTINUOUS_HOTKEY.upper()), None, enabled=False),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(T("Микрофон"), pystray.Menu(*build_mic_menu())),
+                pystray.MenuItem(T("Сигналы"), pystray.Menu(*build_beep_menu())),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(T("Открыть настройки (voicebutton.ini)"), on_open_settings),
+                pystray.MenuItem(f"VoiceButton Lite {APP_VERSION}", None, enabled=False),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(T("Выход"), on_exit),
+            )
         items = [
             pystray.MenuItem("VoiceButton", None, enabled=False),
             pystray.MenuItem(T("{K} — удерживать: диктовка, {C} — непрерывный").format(K=HOTKEY.upper(), C=CONTINUOUS_HOTKEY.upper()), None, enabled=False),
@@ -3891,6 +3921,10 @@ def main():
 
 
 if __name__ == "__main__":
+    if LITE and ("--transcribe" in sys.argv or "--loopback" in sys.argv):
+        # the Lite bundle has neither the mp3 decoder (F1) nor the loopback library (F2)
+        print("VoiceButton Lite: --transcribe / --loopback are not part of this build")
+        sys.exit(2)
     if "--selftest" in sys.argv:
         args = sys.argv[1:]
 
