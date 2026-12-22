@@ -429,17 +429,123 @@ def apply_term_fixes(text):
                    for tok in _WORD_SPLIT.split(text) if tok)
 
 
-# ── Speech segmentation for GigaAM ──────────────────────
+# ── Speech segmentation for GigaAM (Silero VAD via onnxruntime) ──
+# GigaAM invents words on pure silence (7 s of room noise -> "Спасибо."), so
+# silence never reaches the model. The VAD is Silero v6 (MIT, snakers4/silero-vad)
+# — the same silero_vad_v6.onnx that ships inside faster-whisper — run directly
+# in our existing onnxruntime stack, so segmentation does not depend on
+# faster-whisper. Only pauses >= 3 s split: GigaAM keeps a whole thought in
+# context and rides out thinking pauses. Ported from yakosh-pro's PR #2 (MIT).
 
-def speech_spans(audio, min_silence_ms=3000):
-    """Speech spans [(start, end), ...] in samples, from Silero VAD (shipped
-    with faster-whisper). GigaAM invents words on pure silence, so silence
-    never reaches the model. Only pauses >= 3 s split: GigaAM keeps a whole
-    thought in context and rides out thinking pauses."""
-    from faster_whisper.vad import VadOptions, get_speech_timestamps
-    return [(s["start"], s["end"]) for s in get_speech_timestamps(
-        audio, VadOptions(min_silence_duration_ms=min_silence_ms,
-                          min_speech_duration_ms=300, speech_pad_ms=150))]
+_VAD_SESSION = None
+
+
+def _vad_model_path():
+    """silero_vad_v6.onnx: the onefile bundle (faster_whisper\\assets), the installed
+    faster-whisper package, or a vendored assets/ folder."""
+    cands = []
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        cands.append(Path(base) / "faster_whisper" / "assets" / "silero_vad_v6.onnx")
+        cands.append(Path(base) / "assets" / "silero_vad_v6.onnx")
+    try:
+        import faster_whisper
+        cands.append(Path(faster_whisper.__file__).parent / "assets" / "silero_vad_v6.onnx")
+    except Exception:
+        pass
+    cands.append(Path(__file__).resolve().parent / "assets" / "silero_vad_v6.onnx")
+    for c in cands:
+        if c.is_file():
+            return c
+    return cands[0]
+
+
+def _vad_session():
+    """Lazy onnxruntime session for the 1.2 MB Silero VAD model."""
+    global _VAD_SESSION
+    if _VAD_SESSION is None:
+        import onnxruntime
+        opts = onnxruntime.SessionOptions()
+        opts.inter_op_num_threads = 1
+        opts.intra_op_num_threads = 1
+        opts.enable_cpu_mem_arena = False
+        opts.log_severity_level = 4
+        _VAD_SESSION = onnxruntime.InferenceSession(
+            str(_vad_model_path()), providers=["CPUExecutionProvider"], sess_options=opts)
+    return _VAD_SESSION
+
+
+def _vad_probs(audio, num_samples=512, context_size=64):
+    """Speech probability per 512-sample window (Silero VAD v6 graph)."""
+    session = _vad_session()
+    padded = np.pad(np.asarray(audio, dtype=np.float32),
+                    (0, num_samples - audio.shape[0] % num_samples))
+    batched = padded.reshape(-1, num_samples)
+    context = batched[..., -context_size:].copy()
+    context[-1] = 0
+    context = np.roll(context, 1, 0)
+    batched = np.concatenate([context, batched], 1).reshape(-1, num_samples + context_size)
+    h = np.zeros((1, 1, 128), dtype=np.float32)
+    c = np.zeros((1, 1, 128), dtype=np.float32)
+    out = []
+    for i in range(0, batched.shape[0], 10000):
+        probs, h, c = session.run(None, {"input": batched[i:i + 10000], "h": h, "c": c})
+        out.append(probs)
+    return np.concatenate(out, axis=0)
+
+
+def speech_spans(audio, min_silence_ms=3000, threshold=0.5,
+                 min_speech_ms=300, speech_pad_ms=150):
+    """Speech spans [(start, end), ...] in samples (Silero VAD, window 512)."""
+    audio = np.asarray(audio, dtype=np.float32).flatten()
+    if audio.size == 0:
+        return []
+    window = 512
+    probs = _vad_probs(audio)
+    neg_threshold = max(threshold - 0.15, 0.01)
+    min_speech = SAMPLE_RATE * min_speech_ms / 1000
+    pad = SAMPLE_RATE * speech_pad_ms / 1000
+    min_silence = SAMPLE_RATE * min_silence_ms / 1000
+    length = len(audio)
+    triggered = False
+    speeches, cur = [], {}
+    temp_end = 0
+    for i, p in enumerate(probs):
+        if p >= threshold and temp_end:
+            temp_end = 0
+        if p >= threshold and not triggered:
+            triggered = True
+            cur["start"] = window * i
+            continue
+        if p < neg_threshold and triggered:
+            if not temp_end:
+                temp_end = window * i
+            if window * i - temp_end < min_silence:
+                continue
+            cur["end"] = temp_end
+            if cur["end"] - cur["start"] > min_speech:
+                speeches.append(cur)
+            cur = {}
+            temp_end = 0
+            triggered = False
+            continue
+    if cur and length - cur["start"] > min_speech:
+        cur["end"] = length
+        speeches.append(cur)
+    for i, sp in enumerate(speeches):
+        if i == 0:
+            sp["start"] = int(max(0, sp["start"] - pad))
+        if i != len(speeches) - 1:
+            silence = speeches[i + 1]["start"] - sp["end"]
+            if silence < 2 * pad:
+                sp["end"] += int(silence // 2)
+                speeches[i + 1]["start"] = int(max(0, speeches[i + 1]["start"] - silence // 2))
+            else:
+                sp["end"] = int(min(length, sp["end"] + pad))
+                speeches[i + 1]["start"] = int(max(0, speeches[i + 1]["start"] - pad))
+        else:
+            sp["end"] = int(min(length, sp["end"] + pad))
+    return [(s["start"], s["end"]) for s in speeches]
 
 
 def _join_utterances(parts):
