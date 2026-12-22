@@ -45,6 +45,29 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 - **System tray app** — no console window; green/red mic icon shows status; engine and model switchable from the tray
 - **Configurable** — engine, model, language, hotkeys, mic, beeps (tray menus, no file editing)
 
+## Three versions
+
+- **Lightweight — "just the button" (VoiceButton Lite, v1.7.1-lite)** — dictation only: F9 → speak → text pastes, F10 = continuous mode. 57 MB, same engine and accuracy, nothing extra in the menu or the bundle. Safe to give to anyone.
+- **Full (v1.7.1)** — everything: file transcription, meeting and online-meeting capture, hotkey remapping, paste into Word/Outlook without squiggles, model/engine/mic choice, history, help, RU/EN interface. Released only after a green release gate (`docs/releases/RELEASE_PROCESS.md`).
+- **Previous stable (v1.6.0)** — no conversation recording; for those who want the most conservative build.
+
+All on the [releases page](https://github.com/NIKITANDRRR/voicebuttonwindows/releases).
+
+### Recording conversations — full version only
+
+The full version adds tray items:
+
+- **"Transcribe file…"** — a window opens: pick a file → transcribe → save the text.
+- **"Record meeting"** — records a meeting from the microphone into a file, then transcribes it. While recording, the item reads **"Stop recording"**.
+- **"Record online meeting"** — records the others (system sound) and you (microphone) as two tracks; on stop, a timecoded «They / Me» dialogue.
+
+> **⚠️ Legal.** Recording conversations and meetings is regulated by law. Before you record, you must:
+>
+> - get the **consent of all participants** (in Russia, this includes Federal Law No. 152-FZ «On Personal Data»: a person's voice is personal data);
+> - follow the **meeting platform's rules** (Zoom, Teams and others may forbid external recording).
+>
+> The app never records silently: recording starts only on your explicit action (a button or hotkey) and a «● REC» indicator shows on your screen. Other participants do not see that indicator, so warning them and getting consent is on you. Recordings stay on your computer and are never sent anywhere. The user is responsible for complying with the law.
+
 ## Download
 
 Two builds, one per engine. Both are single EXEs — no installer.
@@ -66,9 +89,11 @@ The main build, for **every** Windows PC or laptop, with or without a graphics c
 - GigaAM is on board too: switch with tray → **Engine**
 
 1. Go to [Releases](../../releases)
-2. Download the build. Not sure? Take `voicebutton-cpu.exe`.
-3. **Right-click → Run as Administrator** (required for the keyboard hook)
-4. Hold F9 and speak
+2. Download the build. Not sure? Take `voicebutton-cpu.exe`. Just the button, nothing else? `voicebutton-lite.exe` (the Lite release).
+3. If Windows SmartScreen says "Windows protected your PC" — **More info → Run anyway**: the app is not signed with a paid certificate, the source is open.
+4. **No administrator rights needed** — just double-click the file. Paste won't work only into windows that are themselves running as administrator (a rare case, out of scope).
+5. The microphone icon lives in the notification area; on Windows 11 it may be under the "^" overflow (hidden icons). The app shows a notice on startup.
+6. Hold F9 and speak. If a key is taken by another app (VS Code: F9 = breakpoint), remap it: tray → Hotkeys… (in Lite — `voicebutton.ini`, `[hotkeys]`).
 
 ### From source
 
@@ -81,7 +106,7 @@ pip install -r requirements.txt
 python voicebutton.py
 ```
 
-Run as **Administrator** (required for keyboard hook).
+Run as a standard user — no administrator rights needed.
 
 ## Requirements
 
@@ -112,6 +137,14 @@ and uncomment what you need — the ini wins over code defaults.
 | `OVERLAY_ENABLED` | `true` | Mic level bar bottom-right while recording |
 | `VOCABULARY` | `["Метраникс", ...]` | Domain terms: appended to the initial prompt (Whisper), canonical spelling restored after transcription (GigaAM) |
 | `TERM_FIXES` | `{"скв": "САКВ", ...}` | Known mishearings repaired after transcription (GigaAM); extend via ini `[prompt] fix = wrong=Right, ...` |
+
+A few more settings are ini-only (add the section to `voicebutton.ini`):
+
+| Section | Key | Default | Description |
+|---------|-----|---------|-------------|
+| `[log]` | `texts` | `false` | `false` keeps dictation texts out of the log (only service lines and numbers); `true` writes them |
+| `[meetings]` | `dir` | *(empty)* | Folder for meeting recordings; empty = `Documents\VoiceButton\Meetings` |
+| `[hotkeys]` | `meeting` | *(empty)* | Key to start/stop meeting recording; empty = tray menu only |
 
 ## Engines and models
 
@@ -252,6 +285,16 @@ For the full walkthrough — choosing a build, first launch, troubleshooting —
 - 🇷🇺 [Пошаговая настройка](SETUP_GUIDE.md) (Russian)
 - 🇬🇧 [Setup guide](SETUP_GUIDE_EN.md) (English)
 
+## Three steps if it won't start
+
+1. Tray → **Microphone**: check which device is selected (the real name is shown next to "System default").
+2. Tray → **"Open log folder"** — find the line with an error.
+3. Open an issue in the repository and attach the log.
+
+## Privacy
+
+All audio is processed on this computer and is never sent anywhere. By default the log does **not** store your dictation texts — only service lines and numbers. To enable the texts in the log (for debugging), set `texts=true` in the `[log]` section of `voicebutton.ini`.
+
 ## Logs
 
 When running as tray app, logs are written to:
@@ -260,6 +303,19 @@ When running as tray app, logs are written to:
 ```
 
 Logs auto-rotate: max 1 MB per file, 3 backup files kept (4 MB total).
+
+### Where to send the log
+
+Found a bug or need help? Open an issue in the repository and attach `voicebutton.log`. The tray menu **"Open log folder"** opens the folder with it.
+
+## Liability
+
+The authors and distributors bear NO responsibility whatsoever — for anything, under any
+circumstances — for the use of the software and its consequences, including conversation
+recordings. The software is provided "as is", without warranty of any kind.
+
+Use it however you like, at your own risk. Before the law, the conversation participants and
+third parties, only the person who uses the software answers. The authors are not involved.
 
 ## License
 
