@@ -17,7 +17,7 @@ One program, two builds:
 
 If in doubt, take the main one.
 
-## Transcribing files and recording meetings (beta)
+## Transcribing files and recording meetings
 
 The tray menu has two new items: **"Transcribe file…"** (a window opens: pick a file → transcribe → save the text) and **"Record meeting"** (records a meeting from the microphone into a file, then transcribes it; while recording the item reads **"Stop recording"**). Record meetings only with the consent of the participants.
 
