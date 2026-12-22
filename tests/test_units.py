@@ -372,7 +372,7 @@ def test_tray_menu_contract_lite_vs_full():
         assert lite["lite"] is True
         t = [n["text"] for n in lite["items"]]
         assert "VoiceButton Lite" in t
-        for present in ("Микрофон", "Сигналы", "Открыть настройки (voicebutton.ini)", "Выход"):
+        for present in ("Микрофон", "Сигналы", "Открыть настройки (voicebutton.ini)", "Канал автора", "Выход"):
             assert present in t, present
         for absent in ("История", "Движок", "Модель", "Распознать файл…", "Записать встречу",
                        "Записать онлайн-встречу", "Справка", "Язык", "Горячие клавиши…",
@@ -388,8 +388,8 @@ def test_tray_menu_contract_lite_vs_full():
         t = [n["text"] for n in full["items"]]
         assert any(x.startswith("VoiceButton") and "Lite" not in x for x in t)
         for present in ("Микрофон", "Распознать файл…", "Записать встречу", "Записать онлайн-встречу",
-                        "Справка", "Язык", "Горячие клавиши…", "О программе…", "Запускать с Windows",
-                        "Движок", "Выход"):
+                        "Справка", "Язык", "Горячие клавиши…", "О программе…", "Канал автора",
+                        "Запускать с Windows", "Движок", "Выход"):
             assert present in t, present
     finally:
         vb.LITE, vb.LOG_FILE, vb.UI_LANGUAGE, vb._UI, vb.ENGINE, vb.DEVICE, sys.argv = saved

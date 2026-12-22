@@ -69,7 +69,7 @@ TERM_FIXES = {
 LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton.log")
 LOG_MAX_BYTES = 1_048_576  # 1 MB per file
 LOG_BACKUP_COUNT = 3       # keep last 3 rotated files (4 MB total max)
-APP_VERSION = "1.7.1"
+APP_VERSION = "1.7.2"
 LOG_TEXTS = False          # write dictation texts into the log (privacy: off by default)
 MEETING_DIR = os.path.join(Path.home(), "Documents", "VoiceButton", "Meetings")
 MEETING_HOTKEY = ""        # meeting record toggle key; empty = tray only
@@ -77,6 +77,7 @@ ONLINE_HOTKEY = ""         # online meeting (system sound + mic) toggle key; emp
 HELP_HOTKEY = ""           # open the Help window; empty = tray only
 RELEASES_URL = "https://github.com/NIKITANDRRR/voicebuttonwindows/releases"
 DOCS_URL = "https://github.com/NIKITANDRRR/voicebuttonwindows"  # README (RU/EN), setup guides
+CHANNEL_URL = "https://t.me/shtuki_delaem"  # «Мы там штуки делаем» — канал автора
 # Autostart with Windows = one value under HKCU (no admin needed). The value's
 # presence IS the state, so the tray checkbox has nothing else to keep in sync.
 AUTOSTART_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -135,6 +136,7 @@ _EN = {
     "Открыть настройки (voicebutton.ini)": "Open settings (voicebutton.ini)",
     "Перезапустить": "Restart",
     "О программе…": "About…",
+    "Канал автора": "Author's channel",
     "Закрыть": "Close",
     "Страница релизов": "Releases page",
     "Папка расшифровок": "Transcripts folder",
@@ -3229,6 +3231,10 @@ def main():
             _notify(T("Не удалось изменить автозапуск (запись в реестр недоступна)"))
         update_history_menu()
 
+    def on_channel(_icon=None, _item=None):
+        import webbrowser
+        webbrowser.open(CHANNEL_URL)
+
     def on_about(_icon=None, _item=None):
         threading.Thread(target=_about_window, daemon=True).start()
 
@@ -3989,6 +3995,7 @@ def main():
                 pystray.MenuItem(T("Сигналы"), pystray.Menu(*build_beep_menu())),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(T("Открыть настройки (voicebutton.ini)"), on_open_settings),
+                pystray.MenuItem(T("Канал автора"), on_channel),
                 pystray.MenuItem(f"VoiceButton Lite {APP_VERSION}", None, enabled=False),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(T("Выход"), on_exit),
@@ -4030,6 +4037,7 @@ def main():
             pystray.MenuItem(T("Открыть настройки (voicebutton.ini)"), on_open_settings),
             pystray.MenuItem(T("Перезапустить"), lambda icon, item: _restart_app(icon)),
             pystray.MenuItem(T("О программе…"), on_about),
+            pystray.MenuItem(T("Канал автора"), on_channel),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(f"Cache: {cache_display}", None, enabled=False),
             pystray.MenuItem(f"Log: {LOG_FILE}", None, enabled=False),

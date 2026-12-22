@@ -8,7 +8,7 @@ session are needed for the live step):
   .venv\\Scripts\\python.exe scripts\\release_gate.py --no-build      # gate the exes already in --staging
 
 Steps (every step runs; summary at the end; exit code 1 on any FAIL):
-  unit       tests/test_units.py (28 tests: helpers, clipboard CF_LOCALE/HTML, tray contract)
+  unit       tests/test_units.py (31 tests: helpers, clipboard CF_LOCALE/HTML, tray contract)
   compile    py_compile of voicebutton.py
   build      build_releases.py --distpath <staging>, source restored afterwards
   bundle     scripts/verify_bundle.py on every exe (what MUST be inside — and, for Lite, outside)
@@ -47,12 +47,12 @@ VARIANTS = {
     "medium": dict(exe="voicebutton-medium.exe", engine="Whisper medium", device="cuda", loopback=False, lite=False),
     "lite":   dict(exe="voicebutton-lite.exe",   engine="GigaAM-v4",      device="cpu",  loopback=False, lite=True),
 }
-LITE_MUST_HAVE = ("VoiceButton Lite", "Микрофон", "Сигналы", "Открыть настройки (voicebutton.ini)", "Выход")
+LITE_MUST_HAVE = ("VoiceButton Lite", "Микрофон", "Сигналы", "Открыть настройки (voicebutton.ini)", "Канал автора", "Выход")
 LITE_MUST_NOT = ("История", "Движок", "Модель", "Распознать файл…", "Записать встречу",
                  "Записать онлайн-встречу", "Справка", "Язык", "Горячие клавиши…", "О программе…",
                  "Запускать с Windows", "Перезапустить")
 FULL_MUST_HAVE = ("Микрофон", "Распознать файл…", "Записать встречу", "Записать онлайн-встречу", "Справка",
-                  "Язык", "Горячие клавиши…", "О программе…", "Запускать с Windows", "Движок", "Выход")
+                  "Язык", "Горячие клавиши…", "О программе…", "Канал автора", "Запускать с Windows", "Движок", "Выход")
 
 results = []
 

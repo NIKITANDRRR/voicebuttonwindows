@@ -1,4 +1,4 @@
-# VoiceButton Lite — просто кнопка (v1.7.1)
+# VoiceButton Lite — просто кнопка (v1.7.2)
 
 Стабильный релиз. Вышел только после зелёного релиз-гейта — автоматической проверки сборки
 (`docs/releases/RELEASE_PROCESS.md`).
@@ -32,7 +32,7 @@
   диктуете. Язык интерфейса — по языку Windows. Подсказка при запуске и внятное сообщение, если
   Windows запрещает доступ к микрофону.
 - Меню трея: «Микрофон», «Сигналы» (общий переключатель — галочка; от него зависят сигнал начала
-  и сигнал окончания записи), «Открыть настройки», «Выход». Язык интерфейса — по языку Windows
+  и сигнал окончания записи), «Открыть настройки», «Канал автора», «Выход». Язык интерфейса — по языку Windows
   (русский / английский); настройки — в `voicebutton.ini` рядом с программой.
 - 57 МБ вместо 108: из сборки выкинуты Whisper, декодер mp3 и библиотека записи онлайн-встреч —
   для кнопки они не нужны. Первый запуск скачивает модель (~260 МБ) один раз.
@@ -58,7 +58,7 @@
 
 ---
 
-# VoiceButton Lite — just the button (v1.7.1)
+# VoiceButton Lite — just the button (v1.7.2)
 
 A stable release. Published only after a green release gate — an automated check of the build
 (`docs/releases/RELEASE_PROCESS.md`).
@@ -93,7 +93,7 @@ switching. For that there is the full build `voicebutton-cpu.exe`.
   Interface language follows Windows. A startup notice, and a clear message when Windows denies
   microphone access.
 - Tray menu: «Microphone», «Beeps» (the master switch is a checkbox; the recording-start and
-  recording-stop beeps follow it), «Open settings», «Exit». The interface language follows Windows
+  recording-stop beeps follow it), «Open settings», «Author's channel», «Exit». The interface language follows Windows
   (Russian / English); settings live in `voicebutton.ini` next to the app.
 - 57 MB instead of 108: Whisper, the mp3 decoder and the online-meeting loopback library are left
   out — a button does not need them. The first run downloads the model (~260 MB) once.
