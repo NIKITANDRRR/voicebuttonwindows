@@ -95,7 +95,7 @@ def step_unit():
     rc, out = run([str(PY), "tests/test_units.py"], timeout=900)
     passed = len(re.findall(r"^PASS", out, re.M))
     failed = len(re.findall(r"^FAIL", out, re.M))
-    record("unit", "-", rc == 0 and failed == 0 and passed >= 32, f"{passed} passed, {failed} failed")
+    record("unit", "-", rc == 0 and failed == 0 and passed >= 34, f"{passed} passed, {failed} failed")
     if rc != 0 or failed:
         print(out[-2000:])
 
