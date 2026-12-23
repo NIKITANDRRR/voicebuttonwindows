@@ -461,6 +461,21 @@ def test_whisper_cuda_failure_falls_back_to_cpu():
         vb.ENGINE, vb.DEVICE, vb.MODEL_SIZE = saved
 
 
+def test_startup_setup_makes_tray_icon_visible():
+    """pystray: with a custom setup callback the icon stays invisible unless the
+    callback sets icon.visible = True (the default setup only does that). A startup
+    balloon was added in v1.7.1 and the tray icon silently vanished from the tray.
+
+    Lives ABOVE the ``__main__`` runner on purpose: the runner iterates ``globals()``
+    and then calls ``sys.exit``, so a test defined below it never runs (the first
+    copy of this test shipped dead that way)."""
+    import inspect
+    src = inspect.getsource(vb.main)
+    i = src.index("def _startup_notice")
+    body = src[i:i + 700]
+    assert "icon.visible = True" in body.split("try:")[0]
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
@@ -472,13 +487,3 @@ if __name__ == "__main__":
             print(f"FAIL  {name}: {e!r}")
     print(f"\n{failed} failed")
     sys.exit(1 if failed else 0)
-
-def test_startup_setup_makes_tray_icon_visible():
-    """pystray: with a custom setup callback the icon stays invisible unless the
-    callback sets icon.visible = True (the default setup only does that). A startup
-    balloon was added in v1.7.1 and the tray icon silently vanished from the tray."""
-    import inspect
-    src = inspect.getsource(vb.main)
-    i = src.index("def _startup_notice")
-    body = src[i:i + 700]
-    assert "icon.visible = True" in body.split("try:")[0]

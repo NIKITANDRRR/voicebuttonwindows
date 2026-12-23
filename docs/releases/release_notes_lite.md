@@ -1,7 +1,14 @@
-# VoiceButton Lite — просто кнопка (v1.7.2)
+# VoiceButton Lite — просто кнопка (v1.7.3)
 
 Стабильный релиз. Вышел только после зелёного релиз-гейта — автоматической проверки сборки
 (`docs/releases/RELEASE_PROCESS.md`).
+
+## Что нового в v1.7.3
+
+- **Возвращён значок в трее.** В v1.7.1 и v1.7.2 значок программы не появлялся в области
+  уведомлений (и под стрелкой «^» тоже) — клавиши F9/F10 работали, но меню было недоступно.
+  Исправлено; добавлен тест, который не даст этому вернуться. Если у вас v1.7.1 или v1.7.2 —
+  скачайте эту версию и замените файл, настройки подхватятся сами.
 
 ## Первый запуск
 
@@ -39,7 +46,7 @@
 
 ## Что проверено
 
-- Релиз-гейт зелёный: 31 юнит-тест; стенд выбора микрофона 21/21 миров; сборка из того же коммита,
+- Релиз-гейт зелёный: 32 юнит-теста; стенд выбора микрофона 21/21 миров; сборка из того же коммита,
   что и полная версия; `verify_bundle`
   — Whisper, PyAV, библиотека loopback и CUDA в сборке ОТСУТСТВУЮТ (это проверяется, а не
   предполагается).
@@ -58,10 +65,17 @@
 
 ---
 
-# VoiceButton Lite — just the button (v1.7.2)
+# VoiceButton Lite — just the button (v1.7.3)
 
 A stable release. Published only after a green release gate — an automated check of the build
 (`docs/releases/RELEASE_PROCESS.md`).
+
+## New in v1.7.3
+
+- **The tray icon is back.** In v1.7.1 and v1.7.2 the program's icon never appeared in the
+  notification area (not under the "^" overflow either) — the F9/F10 hotkeys worked, but the
+  menu was unreachable. Fixed; a regression test now guards it. If you run v1.7.1 or v1.7.2,
+  download this version and replace the file — your settings are picked up as they are.
 
 ## First run
 
@@ -100,7 +114,7 @@ switching. For that there is the full build `voicebutton-cpu.exe`.
 
 ## Verified
 
-- Green release gate: 31 unit tests; the microphone-selection harness 21/21 worlds; built from the
+- Green release gate: 32 unit tests; the microphone-selection harness 21/21 worlds; built from the
   same commit as the full version; `verify_bundle`
   — Whisper, PyAV, the loopback library and CUDA are ABSENT from the bundle (asserted, not assumed).
 - `--selftest`: GigaAM-v4, the known recording is recognized. `--transcribe` / `--loopback` refuse

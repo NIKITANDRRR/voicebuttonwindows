@@ -8,7 +8,7 @@ session are needed for the live step):
   .venv\\Scripts\\python.exe scripts\\release_gate.py --no-build      # gate the exes already in --staging
 
 Steps (every step runs; summary at the end; exit code 1 on any FAIL):
-  unit       tests/test_units.py (31 tests: helpers, clipboard CF_LOCALE/HTML, tray contract)
+  unit       tests/test_units.py (32 tests: helpers, clipboard CF_LOCALE/HTML, tray contract, tray-icon visibility)
   compile    py_compile of voicebutton.py
   build      build_releases.py --distpath <staging>, source restored afterwards
   bundle     scripts/verify_bundle.py on every exe (what MUST be inside — and, for Lite, outside)
@@ -95,7 +95,7 @@ def step_unit():
     rc, out = run([str(PY), "tests/test_units.py"], timeout=900)
     passed = len(re.findall(r"^PASS", out, re.M))
     failed = len(re.findall(r"^FAIL", out, re.M))
-    record("unit", "-", rc == 0 and failed == 0 and passed >= 31, f"{passed} passed, {failed} failed")
+    record("unit", "-", rc == 0 and failed == 0 and passed >= 32, f"{passed} passed, {failed} failed")
     if rc != 0 or failed:
         print(out[-2000:])
 
