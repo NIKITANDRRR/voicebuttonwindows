@@ -4083,6 +4083,11 @@ def main():
     icon_ref["icon"] = icon
 
     def _startup_notice(icon):
+        # pystray: with a custom setup callback the icon is never shown unless we set
+        # visible ourselves (the default setup does only that). Without this line the
+        # tray icon is missing everywhere and notify() is a silent no-op — shipped in
+        # v1.7.1/v1.7.2.
+        icon.visible = True
         # R2: Windows 11 hides new tray icons in the overflow — without this balloon
         # a first-time user thinks nothing started
         try:

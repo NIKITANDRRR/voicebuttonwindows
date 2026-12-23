@@ -472,3 +472,13 @@ if __name__ == "__main__":
             print(f"FAIL  {name}: {e!r}")
     print(f"\n{failed} failed")
     sys.exit(1 if failed else 0)
+
+def test_startup_setup_makes_tray_icon_visible():
+    """pystray: with a custom setup callback the icon stays invisible unless the
+    callback sets icon.visible = True (the default setup only does that). A startup
+    balloon was added in v1.7.1 and the tray icon silently vanished from the tray."""
+    import inspect
+    src = inspect.getsource(vb.main)
+    i = src.index("def _startup_notice")
+    body = src[i:i + 700]
+    assert "icon.visible = True" in body.split("try:")[0]
