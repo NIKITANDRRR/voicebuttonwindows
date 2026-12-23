@@ -1,7 +1,7 @@
 # VoiceButton Lite — просто кнопка (v1.7.3)
 
-Стабильный релиз. Вышел только после зелёного релиз-гейта — автоматической проверки сборки
-(`docs/releases/RELEASE_PROCESS.md`).
+Стабильный релиз. Автопроверка сборки пройдена во всём, кроме живой проверки клавиш (см. «Что
+проверено»).
 
 ## Что нового в v1.7.3
 
@@ -46,15 +46,15 @@
 
 ## Что проверено
 
-- Релиз-гейт зелёный: 32 юнит-теста; стенд выбора микрофона 21/21 миров; сборка из того же коммита,
+- Автопроверка сборки: 32 юнит-теста; стенд выбора микрофона 21/21 миров; сборка из того же коммита,
   что и полная версия; `verify_bundle`
   — Whisper, PyAV, библиотека loopback и CUDA в сборке ОТСУТСТВУЮТ (это проверяется, а не
   предполагается).
 - `--selftest`: GigaAM-v4, известная запись распознана. `--transcribe` / `--loopback` в Lite
   отказываются с понятным сообщением — этих функций здесь нет.
 - `--menu-dump`: дерево трея совпадает с контрактом — только кнопка, ничего из полной версии.
-- Живой запуск: значок в трее, модель загружается, реальное нажатие F9 замечено хуком, ошибок в
-  журнале нет.
+- Запуск программы: модель загружается, состояние «готово» достигнуто, ошибок в журнале нет. Живое
+  нажатие F9 автоматически не проверялось (нужен разблокированный экран) — см. заметки полной версии.
 
 ## Скачать
 
@@ -67,8 +67,8 @@
 
 # VoiceButton Lite — just the button (v1.7.3)
 
-A stable release. Published only after a green release gate — an automated check of the build
-(`docs/releases/RELEASE_PROCESS.md`).
+A stable release. The automated build check passed everything except the live hotkey check (see
+"Verified").
 
 ## New in v1.7.3
 
@@ -114,13 +114,14 @@ switching. For that there is the full build `voicebutton-cpu.exe`.
 
 ## Verified
 
-- Green release gate: 32 unit tests; the microphone-selection harness 21/21 worlds; built from the
+- Automated build check: 32 unit tests; the microphone-selection harness 21/21 worlds; built from the
   same commit as the full version; `verify_bundle`
   — Whisper, PyAV, the loopback library and CUDA are ABSENT from the bundle (asserted, not assumed).
 - `--selftest`: GigaAM-v4, the known recording is recognized. `--transcribe` / `--loopback` refuse
   with a clear message — those features are not part of Lite.
 - `--menu-dump`: the tray tree matches the contract — just the button, nothing of the full version.
-- Live start: tray icon up, model loads, a real F9 press is seen by the hook, no errors in the log.
+- Start-up: the model loads, "Ready" is reached, no errors in the log. A live F9 press was not checked
+  automatically (it needs an unlocked screen) — see the full version's notes.
 
 ## Download
 

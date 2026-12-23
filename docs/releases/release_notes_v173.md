@@ -1,7 +1,8 @@
 # VoiceButton v1.7.3
 
-Стабильный релиз. Вышел только после зелёного релиз-гейта (`docs/releases/RELEASE_PROCESS.md`).
-Исправляет одну ошибку v1.7.1 и v1.7.2 — пропавший значок в трее. Всё остальное — как в v1.7.2.
+Стабильный релиз. Автопроверка сборки пройдена во всём, кроме живой проверки клавиш (см. «Что
+проверено»). Исправляет одну ошибку v1.7.1 и v1.7.2 — пропавший значок в трее. Всё остальное —
+как в v1.7.2.
 
 ## Новое в v1.7.3
 
@@ -53,8 +54,12 @@
 ## Что проверено
 
 - 32 юнит-теста (включая новый тест на видимость значка); стенд выбора микрофона 21/21 миров.
-- Релиз-гейт на всех трёх сборках: состав бандла, распознавание известной записи замороженным exe,
-  точное дерево меню, живой запуск 35 с с реальным F9.
+- Автопроверка на всех трёх сборках: состав бандла, распознавание известной записи замороженным exe,
+  точное дерево меню, запуск программы до состояния «готово» без ошибок в журнале.
+- **Не проверено автоматически:** живое нажатие F9 в запущенной программе. Эта проверка требует
+  разблокированного экрана, а сборка шла на заблокированном компьютере. Код клавиш F9/F10 в этой
+  версии не менялся — изменилась только видимость значка; живая проверка делается вручную на втором
+  компьютере.
 
 ## Скачать / Download
 
@@ -71,8 +76,9 @@
 
 # VoiceButton v1.7.3
 
-A stable release, published only after a green release gate (`docs/releases/RELEASE_PROCESS.md`).
-It fixes one defect of v1.7.1 and v1.7.2 — the missing tray icon. Everything else is as in v1.7.2.
+A stable release. The automated build check passed everything except the live hotkey check (see
+"Verified"). It fixes one defect of v1.7.1 and v1.7.2 — the missing tray icon. Everything else is
+as in v1.7.2.
 
 ## New in v1.7.3
 
@@ -123,8 +129,11 @@ distributors bear no responsibility (provided "as is", without warranty).
 ## Verified
 
 - 32 unit tests (including the new tray-icon visibility test); the microphone-selection harness 21/21 worlds.
-- Release gate on all three builds: bundle contents, recognition of a known recording by the frozen
-  exe, the exact tray tree, a 35 s live start with a real F9 press.
+- Automated check on all three builds: bundle contents, recognition of a known recording by the frozen
+  exe, the exact tray tree, the program starting up to "Ready" with no errors in the log.
+- **Not verified automatically:** a live F9 press in the running program. That check needs an unlocked
+  screen, and the build ran on a locked computer. The F9/F10 hotkey code is unchanged in this version —
+  only the icon visibility changed; the live check is done by hand on a second computer.
 
 ## Download
 
