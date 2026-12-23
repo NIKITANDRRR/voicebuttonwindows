@@ -47,8 +47,8 @@ VoiceButton sits in your system tray and lets you dictate text into **any** appl
 
 ## Three versions
 
-- **Lightweight — "just the button" (VoiceButton Lite, v1.7.3-lite)** — dictation only: F9 → speak → text pastes, F10 = continuous mode. 57 MB, same engine and accuracy, nothing extra in the menu or the bundle. Safe to give to anyone.
-- **Full (v1.7.3)** — everything: file transcription, meeting and online-meeting capture, hotkey remapping, paste into Word/Outlook without squiggles, model/engine/mic choice, history, help, RU/EN interface. Released only after a green release gate (`docs/releases/RELEASE_PROCESS.md`).
+- **Lightweight — "just the button" (VoiceButton Lite, v1.7.4-lite)** — dictation only: F9 → speak → text pastes, F10 = continuous mode. 57 MB, same engine and accuracy, nothing extra in the menu or the bundle. Safe to give to anyone.
+- **Full (v1.7.4)** — everything: file transcription, meeting and online-meeting capture, hotkey remapping, paste into Word/Outlook without squiggles, model/engine/mic choice, history, help, RU/EN interface. Released only after a green release gate (`docs/releases/RELEASE_PROCESS.md`).
 - **Previous stable (v1.6.0)** — no conversation recording; for those who want the most conservative build.
 
 All on the [releases page](https://github.com/NIKITANDRRR/voicebuttonwindows/releases).
