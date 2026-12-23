@@ -476,6 +476,38 @@ def test_startup_setup_makes_tray_icon_visible():
     assert "icon.visible = True" in body.split("try:")[0]
 
 
+def test_all_tk_window_helpers_collect_their_garbage_in_thread():
+    """Every function that creates its own tk.Tk() must be wrapped in _tk_cleanup:
+    a Tcl interpreter freed by cyclic GC from ANOTHER thread aborts the process
+    (Tcl_AsyncDelete: async handler deleted by the wrong thread, CPython gh-83274;
+    on Windows: 0x80000003 in tcl86t.dll, «Записать встречу» / «Распознать файл…»)."""
+    for name in ("_run_with_progress", "show_text_window", "_transcribe_window",
+                 "show_hotkey_dialog", "show_model_chooser", "show_error_dialog",
+                 "show_info_dialog", "show_loading_window", "download_gigaam_with_ui"):
+        assert hasattr(getattr(vb, name), "__wrapped__"), name
+
+
+def test_tk_cleanup_collects_after_the_window_function_returns():
+    calls = []
+    orig = vb.gc.collect
+
+    def fake():
+        calls.append(1)
+        return orig()
+
+    @vb._tk_cleanup
+    def win():
+        return 42
+
+    vb.gc.collect = fake
+    try:
+        assert win() == 42
+    finally:
+        vb.gc.collect = orig
+    assert calls == [1]
+
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

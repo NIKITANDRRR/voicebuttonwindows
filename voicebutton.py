@@ -18,6 +18,7 @@ import time
 import subprocess
 import threading
 import logging
+import gc
 import tempfile
 from pathlib import Path
 import numpy as np
@@ -739,6 +740,32 @@ def _meeting_dir():
         return MEETING_DIR_FALLBACK
 
 
+def _tk_cleanup(func):
+    """Wrap a function that creates its own tk.Tk() window.
+
+    A closed Tk window leaves its Tcl interpreter inside a reference cycle.
+    Python's cyclic GC may then free it in ANOTHER thread, and Tcl aborts the
+    process: "Tcl_AsyncDelete: async handler deleted by the wrong thread"
+    (CPython gh-83274). On Windows that is an Application Error in tcl86t.dll
+    (0x80000003 / 0xc000041d) with nothing in voicebutton.log — seen 23.12.26:
+    «Записать встречу» → stop (the progress window) and «Распознать файл…».
+    So collect right here, in the thread that owned the window: by the time the
+    wrapper calls gc.collect() the window function's locals (all the widgets)
+    are already gone.
+    """
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        finally:
+            gc.collect()
+
+    return wrapper
+
+
+@_tk_cleanup
 def _run_with_progress(title, work):
     # Run work(progress_cb) in a worker thread with a small topmost progress
     # window; progress_cb(done, total, msg) feeds the bar. Returns the result.
@@ -798,6 +825,7 @@ def _help_blocks(text):
     return out
 
 
+@_tk_cleanup
 def show_text_window(title, text, buttons=(), geometry="760x600", auto_close_ms=None):
     """Read-only text window with '## header' / '• bullet' markup, extra action
     buttons on the left and «Закрыть» on the right. Blocking (mainloop) — call
@@ -844,6 +872,7 @@ def open_transcribe_window(engine):
     threading.Thread(target=_transcribe_window, args=(engine,), daemon=True).start()
 
 
+@_tk_cleanup
 def _transcribe_window(engine):
     import tkinter as tk
     from tkinter import filedialog, ttk
@@ -1315,6 +1344,7 @@ def bind_combo_hotkey(name, on_down, on_up=None):
     return st
 
 
+@_tk_cleanup
 def show_hotkey_dialog(current):
     """Pick the hotkeys: click a field, then press a key (Ctrl/Shift/Alt allowed).
 
@@ -1677,6 +1707,7 @@ def _ini_has_model_size():
         return False
 
 
+@_tk_cleanup
 def show_model_chooser():
     """First-run model picker with GPU advice. Returns chosen size or None (keep default).
 
@@ -1750,6 +1781,7 @@ def is_model_cached(model_size):
     return False
 
 
+@_tk_cleanup
 def show_error_dialog(title, message):
     """Show a tkinter error dialog."""
     import tkinter as tk
@@ -1760,6 +1792,7 @@ def show_error_dialog(title, message):
     root.destroy()
 
 
+@_tk_cleanup
 def show_info_dialog(title, message):
     """Non-fatal notice (e.g. the CPU fallback) — information icon, not an error."""
     import tkinter as tk
@@ -1770,6 +1803,7 @@ def show_info_dialog(title, message):
     root.destroy()
 
 
+@_tk_cleanup
 def show_loading_window(model_size, downloading, engine="Whisper", label=None):
     """Show a centered loading window with indeterminate progress bar.
 
@@ -2070,6 +2104,7 @@ def _download_gigaam_files(model_name, target_dir, progress_cb):
                      "file": path, "file_i": idx + 1, "files_n": len(wanted)})
 
 
+@_tk_cleanup
 def download_gigaam_with_ui(model_name, label, target_dir):
     """Show a determinate progress window and download the model.
     Returns (True, None) or (False, error_text)."""
@@ -3238,6 +3273,7 @@ def main():
     def on_about(_icon=None, _item=None):
         threading.Thread(target=_about_window, daemon=True).start()
 
+    @_tk_cleanup
     def _about_window():
         # Version + what the app runs with + where its files are. Tk in its own
         # thread, like the F1 window: the tray thread must not block.
