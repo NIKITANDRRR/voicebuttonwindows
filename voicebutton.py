@@ -645,6 +645,18 @@ def _quiet_cut(audio, start, max_s):
     return max(best, start + int(SAMPLE_RATE * 0.5))
 
 
+def _split_span(audio, s, e, max_s):
+    """One VAD span -> pieces of at most max_s samples, cut at the quietest point."""
+    out = []
+    s, e = int(s), int(e)
+    while e - s > max_s:
+        cut = _quiet_cut(audio, s, max_s)
+        out.append((s, cut))
+        s = cut
+    out.append((s, e))
+    return out
+
+
 def transcribe_long(audio, sr, engine, progress=None):
     # Long audio -> {"text", "segments"}. VAD spans are hard-split to <= 28 s
     # pieces (300 s in one pass = 14 GB, and RTF gets worse), then joined.
@@ -657,12 +669,7 @@ def transcribe_long(audio, sr, engine, progress=None):
     max_s = int(SAMPLE_RATE * 28)
     pieces = []
     for s, e in spans:
-        s, e = int(s), int(e)
-        while e - s > max_s:
-            cut = _quiet_cut(audio, s, max_s)
-            pieces.append((s, cut))
-            s = cut
-        pieces.append((s, e))
+        pieces.extend(_split_span(audio, s, e, max_s))
     out_text, segs = [], []
     total = max(1, len(pieces))
     for i, (s, e) in enumerate(pieces):
@@ -1063,9 +1070,16 @@ class GigaAMEngine:
         self.model.recognize(np.zeros(SAMPLE_RATE, dtype=np.float32), sample_rate=SAMPLE_RATE)
 
     def transcribe(self, audio):
-        parts = [punctuate_pauses(self.model_ts.recognize(audio[s:e], sample_rate=SAMPLE_RATE))
-                 for s, e in speech_spans(audio)]
-        return apply_term_fixes(_join_utterances([p for p in parts if p]))
+        # Long spans are hard-split at <= 28 s exactly like transcribe_long:
+        # a 300 s single pass costs ~14 GB (docs/plans/2026-12-16-plan.md).
+        max_s = int(SAMPLE_RATE * 28)
+        parts = []
+        for s, e in speech_spans(audio):
+            for a, b in _split_span(audio, s, e, max_s):
+                p = punctuate_pauses(self.model_ts.recognize(audio[a:b], sample_rate=SAMPLE_RATE))
+                if p:
+                    parts.append(p)
+        return apply_term_fixes(_join_utterances(parts))
 
 
 def resolve_engine(device):

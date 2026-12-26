@@ -524,6 +524,32 @@ def test_free_output_path_never_clobbers():
         assert not (d / "meeting.txt.tmp").exists()
 
 
+def test_gigaam_transcribe_splits_long_spans():
+    # F10 continuous speech (>28 s to the model in one pass = ~14 GB at 300 s)
+    # must be hard-split like transcribe_long does.
+    orig = vb.speech_spans
+    lens = []
+
+    class _FakeResult:
+        tokens, timestamps, end_timestamps, text = [], [], [], ""
+
+    class _FakeModelTs:
+        def recognize(self, a, sample_rate=None):
+            lens.append(len(a))
+            return _FakeResult()
+
+    eng = vb.GigaAMEngine.__new__(vb.GigaAMEngine)
+    eng.model_ts = _FakeModelTs()
+    try:
+        vb.speech_spans = lambda a, min_silence_ms=3000: [(0, len(a))]
+        eng.transcribe(np.zeros(vb.SAMPLE_RATE * 60, dtype=np.float32))
+    finally:
+        vb.speech_spans = orig
+    cap = vb.SAMPLE_RATE * 28 + 1
+    assert all(l <= cap for l in lens), lens
+    assert len(lens) >= 3, lens
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
