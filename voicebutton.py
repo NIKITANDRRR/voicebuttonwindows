@@ -140,6 +140,8 @@ _EN = {
     "О программе…": "About…",
     "Канал автора": "Author's channel",
     "Закрыть": "Close",
+    "Текст не вставлен: окно сменилось. Текст в истории — {K}.":
+        "Not pasted: the window changed. The text is in history — {K}.",
     "Страница релизов": "Releases page",
     "Папка расшифровок": "Transcripts folder",
     # hotkey dialog
@@ -2639,6 +2641,7 @@ def main():
     recording = {"active": False, "frames": [], "lock": threading.Lock()}
     # mode: "idle" | "ptt" (push-to-talk, waiting for release) | "continuous"
     state = {"mode": "idle"}
+    paste_target = {"hwnd": 0}   # H15: window focused at release; paste checks it is still the same
     # Last N dictations: items (newest last), index = how far back HISTORY_KEY went
     history = {"items": [], "index": 0}
     # Mic level overlay: level fed by the audio callback, visible flag by start/stop
@@ -2958,6 +2961,7 @@ def main():
         log.info("● Recording...")
 
     def stop_and_transcribe():
+        paste_target["hwnd"] = _foreground_hwnd()   # the window the text is meant for
         recording["active"] = False
         overlay["visible"] = False
         play_beep(440, 0.15, "stop")
@@ -3028,7 +3032,7 @@ def main():
                         history["items"] = history["items"][-HISTORY_SIZE:]
                     history["index"] = 0
                     update_history_menu()
-                paste_text(text)
+                paste_text(text, expect_hwnd=paste_target["hwnd"])
             else:
                 log.info("(no speech detected)")
             set_tray(False, T("Готов"))
@@ -3524,6 +3528,13 @@ def main():
                          buttons=[(T("Папка расшифровок"), on_open_meetings),
                                   (T("Документация"), lambda: webbrowser.open(DOCS_URL))])
 
+    def _foreground_hwnd():
+        try:
+            import ctypes
+            return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+        except Exception:
+            return 0
+
     def _foreground_info():
         """pid / exe / title of the window the paste will land in (diagnostics)."""
         try:
@@ -3553,7 +3564,7 @@ def main():
         except Exception as e:
             return f"<unknown: {e}>"
 
-    def paste_text(text):
+    def paste_text(text, expect_hwnd=None):
         """Paste text at the cursor position. Saves/restores the clipboard.
 
         The keys are sent from a WORKER thread, never from the hotkey callback:
@@ -3605,6 +3616,20 @@ def main():
         time.sleep(0.05)
 
         def _send_and_restore():
+            if expect_hwnd and _foreground_hwnd() != expect_hwnd:
+                # The user switched windows while the model was working: never
+                # paste into a foreign window (a chat, a bank form...). The text
+                # stays in history (F8) and the old clipboard comes back.
+                log.warning(f"Paste skipped: foreground window changed (expected {expect_hwnd}, "
+                            f"now {_foreground_hwnd()})")
+                if saved is not None:
+                    try:
+                        clipboard_set_text(saved)
+                    except Exception:
+                        pass
+                _notify(T("Текст не вставлен: окно сменилось. Текст в истории — {K}.").format(
+                    K=HISTORY_KEY.upper()))
+                return
             try:
                 keyboard.press("ctrl")
                 time.sleep(0.03)
@@ -3686,7 +3711,7 @@ def main():
         history["index"] = i + 1
         if LOG_TEXTS:
             log.info(f"History paste ({i + 1}/{len(items)} back): {text[:60]}")
-        paste_text(text)
+        paste_text(text, expect_hwnd=_foreground_hwnd())
 
     # ── Mic level overlay ───────────────────────────────────
     # Thin always-on-top bar bottom-right: green grows with voice level,
