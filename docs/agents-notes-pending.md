@@ -161,3 +161,28 @@ Three pre-built EXE variants are distributed via GitHub Releases:
 **VoiceButton Lite (22.12.2026)** — `LITE = True` in voicebutton.py (patched by build_releases.py, restored after): the tray is Lite title / F9+F10 hint / Микрофон / Сигналы / ini / version / Exit; `register_hotkeys()` stops after F10; `resolve_engine()` → gigaam whatever the ini says; `load_audio()` reads .wav only (no PyAV inside); `--transcribe` / `--loopback` exit 2 with a message. The spec's lite variant excludes faster-whisper, ctranslate2, PyAV and pyaudiowpatch and packs `silero_vad_v6.onnx` alone into `assets/` (that is the `_MEIPASS/assets` candidate `_vad_model_path()` already checks). With `LITE = False` nothing changes for cpu/medium (26 tests). `scripts/verify_bundle.py` reads the variant from `*-lite.exe` and ASSERTS the Whisper/PyAV/loopback absence. Verified at home: verify_bundle OK, `--selftest` ok (GigaAM-v4, cpu), a live tray start of 38 s with real F9 presses and 0 errors in the log.
 
 Build all three via `python build_releases.py` (patches MODEL_SIZE + ENGINE + LITE, runs PyInstaller per variant, renames output, restores the source). History: v1.5.0 (15.12.2026) shipped three files including `voicebutton-large.exe`; the owner dropped large the same day — GigaAM-v4 is the main engine everywhere. v1.6.0 (16.12.2026, tag on eb81375) is the merged tree: cpu + medium built from one source with `build_releases.py --distpath dist_staging`, checked by unit tests, `verify_bundle.py` and `--selftest` on both exes (the CUDA path with Whisper tiny via a temporary ini next to the exe); the large asset was removed from v1.5.0 and branch `local` deleted. Before v1.5.0 the released GPU exes were ~100 MB — built before the cuBLAS fix and crashing on the first F9 on machines without the CUDA Toolkit. v1.7.0 beta 3 (21.12.2026, branch `features/longform`): F2 + tray basics + Help window + RU/EN interface, built at home in the pinned env, checked by unit tests, `verify_bundle` and the frozen `--selftest --loopback`; published 21.12 as a prerelease. Beta 4 (22.12, 2cbee17, pushed from work, never published): transcribe-file window to the front + `av==16.1.0` pinned (mp3/m4a decoding broke on av>=17). Beta 5 (22.12, tag on 135e5c0, published as prerelease, cpu 112 751 446 B + medium 836 164 130 B): all five PR #2 pieces — CF_LOCALE/CF_HTML paste with a clipboard check before Ctrl+V, pretty mic names matched back by model string, relative/flat `cache_dir`, the hotkey-remapping dialog, our own ORT Silero VAD; beta 3's release and tag were deleted, so the repo carries v1.6.0 (Latest) + v1.7.0-beta.5. VoiceButton Lite (22.12, its own prerelease `v1.7.0-beta.5-lite`, 59 806 080 B) was added the same day from the same source — see above.
+
+---
+
+## Since 26.12.2026 — branch `fix/astra-reliability` (Astra code review, backlog section H)
+
+Full review: `docs/reports/2026-12-25-astra-code-review.md`, findings H1–H32 in `docs/backlog/BACKLOG.md`.
+Stage 0 + H2 done in the branch (commits: H4 356e291, H6 a126543, H7 b184636, H10+H14 6b0ed40,
+H19 2c54cf7, H17+H23+H26 bf97608, H15 3925e1b, H2 f828a9f; tests 42/42). NOT merged into
+`features/longform`. Behaviour changes worth knowing:
+- `paste_text(text, expect_hwnd=)`: the window focused at release (`paste_target["hwnd"]`) is
+  checked before Ctrl+V; on mismatch the paste is skipped, the text stays in history (F8) and a
+  balloon shows.
+- GigaAM transcribe splits spans > 28 s (`_split_span`, same as transcribe_long) — F9/F10 too.
+- `_transcribe_worker(frames, rate)` gets a detached recording; one FIFO pump thread
+  (`_transcribe_pump`, `_transcribe_q`) so results paste in spoken order. `recording["lock"]`
+  is also taken in `audio_callback` and `start_recording`.
+- `_run_with_progress`: WM_DELETE_WINDOW → withdraw (the job keeps running, result still saved).
+- `get_vram_mb()` caches for 10 min (+`recommend_model(vram)`); Lite does not keep/rebuild history.
+- Config: `ConfigParser(interpolation=None)`, try/except around the parse, `max(1, …)` for
+  beam/history_size, atomic `_save_ini_setting`, and `voicebutton.ini` is accepted as a fallback
+  next to the exe (`<exe>.ini` wins). `[log] titles = true` re-enables the window title in the log.
+- `_transcribe_window`/CLI `--transcribe` never overwrite: `_free_output_path` +
+  `_write_text_atomic`; CLI `--out` is a folder when several files are given.
+- Online-writer gap accounting uses `time.monotonic()` and resyncs (no 60+ s zero pad).
+
