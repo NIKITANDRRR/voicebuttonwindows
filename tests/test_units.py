@@ -829,6 +829,15 @@ def test_cpu_build_ignores_device_cuda():
         vb.DEVICE, vb.CPU_BUILD = saved_dev, saved_cpu
 
 
+def test_requirements_lock_pins_runtime_deps():
+    root = Path(__file__).resolve().parent.parent
+    lock = (root / "requirements.lock").read_text(encoding="utf-8").lower()
+    for pkg in ("faster-whisper", "sounddevice", "keyboard", "pystray", "pyautogui",
+                "pyperclip", "pillow", "onnx-asr", "onnxruntime", "pyaudiowpatch",
+                "pyinstaller", "av==", "ctranslate2"):
+        assert pkg in lock, pkg
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
