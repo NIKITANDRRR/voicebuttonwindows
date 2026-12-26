@@ -899,6 +899,39 @@ def test_gigaam_download_pins_revision_and_writes_manifest():
     assert "voicebutton-manifest.json" in src
 
 
+def test_build_uses_generated_variant_module_not_source_edits():
+    root = Path(__file__).resolve().parent.parent
+    br = (root / "build_releases.py").read_text(encoding="utf-8")
+    assert "voicebutton_buildcfg.py" in br
+    assert "SRC.write_text" not in br
+    src = (root / "voicebutton.py").read_text(encoding="utf-8")
+    assert "import voicebutton_buildcfg" in src
+    gate = (root / "scripts" / "release_gate.py").read_text(encoding="utf-8")
+    assert "voicebutton_buildcfg.py" in gate
+
+
+def test_buildcfg_module_overrides_variant_values():
+    import subprocess
+    import tempfile
+    root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as d:
+        # a tiny harness that imports voicebutton with a buildcfg next to it
+        Path(d, "voicebutton_buildcfg.py").write_text(
+            'MODEL_SIZE = "tiny"\nENGINE = "gigaam"\nLITE = True\nAPP_VERSION = "9.9.9-lite"\n',
+            encoding="utf-8")
+        script = Path(d, "probe.py")
+        script.write_text(
+            "import sys\n"
+            f"sys.path.insert(0, {str(root)!r})\n"
+            f"sys.path.insert(0, {d!r})\n"
+            "import voicebutton as vb\n"
+            "print(vb.MODEL_SIZE, vb.ENGINE, vb.LITE, vb.APP_VERSION, vb.CPU_BUILD)\n",
+            encoding="utf-8")
+        out = subprocess.run([sys.executable, str(script)], capture_output=True, text=True,
+                             timeout=180).stdout.strip().splitlines()[-1]
+        assert out == "tiny gigaam True 9.9.9-lite True", out
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

@@ -72,6 +72,19 @@ LOG_FILE = os.path.join(tempfile.gettempdir(), "voicebutton.log")
 LOG_MAX_BYTES = 1_048_576  # 1 MB per file
 LOG_BACKUP_COUNT = 3       # keep last 3 rotated files (4 MB total max)
 APP_VERSION = "1.7.4"
+# ── Build-time overrides (H28) ──────────────────────────
+# build_releases.py never edits this file: it writes a generated module
+# voicebutton_buildcfg.py next to it (git-ignored) with the values for ONE
+# variant, and deletes it when done. A plain source run simply has no module.
+try:
+    import voicebutton_buildcfg as _bcfg
+except Exception:
+    _bcfg = None
+if _bcfg is not None:
+    MODEL_SIZE = getattr(_bcfg, "MODEL_SIZE", MODEL_SIZE)
+    ENGINE = getattr(_bcfg, "ENGINE", ENGINE)
+    LITE = getattr(_bcfg, "LITE", LITE)
+    APP_VERSION = getattr(_bcfg, "APP_VERSION", APP_VERSION)
 LOG_TEXTS = False          # write dictation texts into the log (privacy: off by default)
 LOG_WINDOW_TITLES = False  # write the foreground window title (client/e-mail subj.) into the log (privacy: off)
 MEETING_DIR = os.path.join(Path.home(), "Documents", "VoiceButton", "Meetings")

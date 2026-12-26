@@ -114,8 +114,11 @@ def step_build(variants, staging, do_build):
     rc, out = run([str(PY), "build_releases.py", *variants, "--distpath", str(staging)], timeout=1800)
     record("build", "-", rc == 0, "exit 0" if rc == 0 else "exit %d :: %s" % (rc, out[-800:]))
     src = (ROOT / "voicebutton.py").read_text(encoding="utf-8")
-    ok = bool(re.search(r"^LITE\s*=\s*False", src, re.M)) and bool(re.search(r'^ENGINE\s*=\s*"auto"', src, re.M))
-    record("restore", "-", ok, "voicebutton.py back to defaults" if ok else "SOURCE NOT RESTORED")
+    ok = (not (ROOT / "voicebutton_buildcfg.py").exists()          # H28: variant module removed
+          and bool(re.search(r"^LITE\s*=\s*False", src, re.M))
+          and bool(re.search(r'^ENGINE\s*=\s*"auto"', src, re.M)))
+    record("restore", "-", ok, "voicebutton.py untouched, no variant module left" if ok
+           else "SOURCE NOT RESTORED / variant module left behind")
 
 
 def step_bundle(variants, staging):
