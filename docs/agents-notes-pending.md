@@ -168,8 +168,20 @@ Build all three via `python build_releases.py` (patches MODEL_SIZE + ENGINE + LI
 
 Full review: `docs/reports/2026-12-25-astra-code-review.md`, findings H1–H32 in `docs/backlog/BACKLOG.md`.
 Stage 0 + H2 done in the branch (commits: H4 356e291, H6 a126543, H7 b184636, H10+H14 6b0ed40,
-H19 2c54cf7, H17+H23+H26 bf97608, H15 3925e1b, H2 f828a9f, H1+H16 5208cd0, H3 0b1d7c7; tests 47/47).
+H19 2c54cf7, H17+H23+H26 bf97608, H15 3925e1b, H2 f828a9f, H1+H16 5208cd0, H3 0b1d7c7, H13 1050601,
+H5+H11+H12+H22 5d780aa; tests 52/52).
 NOT merged into `features/longform`. Behaviour changes worth knowing:
+- Capture controller (H5/H11/H12): `ctl = {"state": "IDLE", "shutting": False}` + `ctl_q` +
+  `_ctl_worker` thread ("capture-controller"). Hotkey/tray handlers only `ctl_q.put(...)`
+  ("ptt_down"/"ptt_up"/"cont_toggle"/"meeting_toggle"/"online_toggle"/"history");
+  `_ctl_handle` applies them one by one: IDLE→OPENING→PTT/CONTINUOUS/MEETING/ONLINE→STOPPING→IDLE.
+  A dictation can no longer start inside a meeting (`[ctl] ptt ignored in state MEETING`).
+  `[hotkey] ptt-press` is logged by the controller (release gate greps it).
+  `_ctl_recover()` is the rollback after an exception; `start_meeting` closes the stream on WAV failure;
+  feedback (beep/tray) is wrapped and cannot break a transition; ctrl/v are released on Ctrl+V error.
+- Exit (H22): `on_exit` sets `ctl["shutting"]=True`, drains `paste_q`/`_transcribe_q` (≤3 s)
+  before unhook; `_restart_app` passes `VOICEBUTTON_PARENT_PID`, main waits in `_wait_for_parent_exit()`
+  before `acquire_single_instance_lock()`.
 - Clipboard (H1+H16): ONE serialized paste worker (`paste_q` / `_paste_worker` / `_do_paste`);
   full-format snapshot (`clipboard_snapshot` / `clipboard_restore_snapshot`) restored only while
   `clipboard_seq()` is still ours; owner HWND `_clipboard_owner_hwnd()` for OpenClipboard
