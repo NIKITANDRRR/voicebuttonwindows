@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import voicebutton as vb  # noqa: E402
-from bench_quality import edit_ops, norm_words, read_wav  # noqa: E402
+from bench_quality import edit_ops, norm_words, read_wav, match_terms  # noqa: E402
 
 ROOT = HERE.parent
 
@@ -98,10 +98,9 @@ def main():
             sub, dele, ins = edit_ops(ref, norm_words(text))
             errs += sub + dele + ins
             words += len(ref)
-            lowered = vb._norm_word(text)
-            term_hits += sum(vb._norm_word(t) in lowered for t in TERMS
-                             if vb._norm_word(t) in " ".join(norm_words(refs[name])))
-            term_total += sum(vb._norm_word(t) in " ".join(norm_words(refs[name])) for t in TERMS)
+            ref_terms = match_terms(TERMS, refs[name])     # whole-word, no nesting (H31)
+            term_hits += len(match_terms(ref_terms, text))
+            term_total += len(ref_terms)
         speech = sum(len(a) / vb.SAMPLE_RATE for _, a in clips)
         rows.append(dict(engine=label, load_s=round(load_s, 1), errors=errs, words=words,
                          wer=errs / words, terms=f"{term_hits}/{term_total}",

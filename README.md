@@ -175,10 +175,12 @@ Two live phrases, 35 words, with the domain terms САКВ, ТЭО, ТФВС:
 
 | Engine | Word errors | Domain terms | Short phrase (4 s of speech) | Long phrase (14.5 s of speech) |
 |--------|-------------|--------------|------------------------------|--------------------------------|
-| **GigaAM-v4, CPU** | 1 of 35 | 4/4 | 0.15 s | 0.48 s |
-| Whisper medium, GPU | 1 of 35 | 4/4 | 1.07 s | 1.68 s |
-| Whisper small, CPU | 2 of 35 | 4/4 | 1.56 s | 2.53 s |
-| Whisper large-v3, CPU | 3 of 35 | 4/4 | 8.35 s | 11.76 s |
+| **GigaAM-v4, CPU** | 1 of 35 | 3/3 | 0.15 s | 0.48 s |
+| Whisper medium, GPU | 1 of 35 | 3/3 | 1.07 s | 1.68 s |
+| Whisper small, CPU | 2 of 35 | 3/3 | 1.56 s | 2.53 s |
+| Whisper large-v3, CPU | 3 of 35 | 3/3 | 8.35 s | 11.76 s |
+
+Domain terms are counted as whole words: the reference has three distinct terms — САКВ, ТЭО, ТФВС. The first version of the table said «4/4» because «САК» was counted inside «САКВ» (fixed in the scoring script, 26.12.2026).
 
 The one "error" of both leaders is the same word — "в локалки" where the reference
 says "в локалке" — most likely the speaker's own wording. On Whisper the processor

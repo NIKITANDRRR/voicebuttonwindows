@@ -39,6 +39,25 @@ def norm_words(text):
     return re.sub(r"[^а-яa-z0-9]+", " ", text).split()
 
 
+def match_terms(terms, text):
+    """Whole-word, non-overlapping term hits (H31): 'САК' must not count inside
+    'САКВ', and 'Метран' must not be counted inside 'ПГ Метран'."""
+    words = norm_words(text)
+    used = [False] * len(words)
+    found = set()
+    for term in sorted(terms, key=lambda t: -len(norm_words(str(t)))):
+        tw = norm_words(str(term))
+        n = len(tw)
+        if not n:
+            continue
+        for i in range(len(words) - n + 1):
+            if not any(used[i:i + n]) and words[i:i + n] == tw:
+                used[i:i + n] = [True] * n
+                found.add(term)
+                break
+    return [t for t in terms if t in found]
+
+
 def edit_ops(ref, hyp):
     """Levenshtein alignment -> (substitutions, deletions, insertions)."""
     R, H = len(ref), len(hyp)
@@ -211,7 +230,7 @@ def run(filters):
             dt = time.time() - t0
             ref = norm_words(p["text"])
             sub, dele, ins = edit_ops(ref, norm_words(text))
-            hits = [t for t in p["terms"] if vb._norm_word(t) in vb._norm_word(text)]
+            hits = match_terms(p["terms"], text)
             rows.append(dict(id=p["id"], group=p["group"], ref=p["text"], hyp=text,
                              dur=round(len(audio) / vb.SAMPLE_RATE, 2), time=round(dt, 3),
                              sub=sub, dele=dele, ins=ins, nref=len(ref),

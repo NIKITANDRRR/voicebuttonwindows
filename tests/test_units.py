@@ -838,6 +838,18 @@ def test_requirements_lock_pins_runtime_deps():
         assert pkg in lock, pkg
 
 
+def test_match_terms_whole_word_no_nesting():
+    import sys as _sys
+    scripts = Path(__file__).resolve().parent.parent / "scripts"
+    if str(scripts) not in _sys.path:
+        _sys.path.insert(0, str(scripts))
+    from bench_quality import match_terms
+    assert match_terms(["САК", "САКВ"], "по САКВ") == ["САКВ"]
+    assert match_terms(["Метран", "ПГ Метран"], "в ПГ Метран") == ["ПГ Метран"]
+    assert match_terms(["ТЭО", "САКВ", "ТФВС"], "ТЭО по САКВ, затем ТФВС") == ["ТЭО", "САКВ", "ТФВС"]
+    assert match_terms(["ТЭО"], "ТЭОшка") == []
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
