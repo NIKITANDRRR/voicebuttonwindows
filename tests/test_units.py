@@ -782,6 +782,53 @@ def test_exit_drains_queues_and_blocks_new_commands():
     assert 'env["VOICEBUTTON_PARENT_PID"] = str(os.getpid())' in src
 
 
+def test_warm_engine_falls_back_to_cpu_when_warmup_fails():
+    calls = []
+
+    class Eng:
+        def __init__(self, dev):
+            self.dev = dev
+            self.warmed = False
+
+        def warmup(self):
+            if self.dev == "cuda":
+                raise RuntimeError("cuBLAS init failed")
+            self.warmed = True
+
+    def load(kind, device, ct):
+        calls.append((kind, device))
+        return Eng(device), device
+
+    eng, dev = vb.warm_engine_with_fallback("whisper", "cuda", "int8_float16", load)
+    assert dev == "cpu" and eng.warmed
+    assert calls == [("whisper", "cuda"), ("whisper", "cpu")]
+
+
+def test_warm_engine_raises_when_cpu_warmup_fails():
+    class Bad:
+        def warmup(self):
+            raise RuntimeError("boom")
+
+    def load(kind, device, ct):
+        return Bad(), device
+
+    try:
+        vb.warm_engine_with_fallback("gigaam", "cpu", "int8", load)
+        assert False, "expected RuntimeError"
+    except RuntimeError:
+        pass
+
+
+def test_cpu_build_ignores_device_cuda():
+    saved_dev, saved_cpu = vb.DEVICE, vb.CPU_BUILD
+    try:
+        vb.CPU_BUILD = True
+        vb.DEVICE = "cuda"
+        assert vb.resolve_device() == "cpu"
+    finally:
+        vb.DEVICE, vb.CPU_BUILD = saved_dev, saved_cpu
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

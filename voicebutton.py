@@ -262,6 +262,7 @@ _EN = {
     "VoiceButton — ошибка загрузки": "VoiceButton — Download failed",
     "Не удалось скачать {label}:\n{err}\n\nПроверьте доступ к huggingface.co (сеть/прокси).\nЖурнал: {log}": "Could not download {label}:\n{err}\n\nCheck network/proxy access to huggingface.co.\nLog: {log}",
     "VoiceButton — ошибка": "VoiceButton — Error",
+    "Движок не запустился:\n{err}": "Engine failed to start:\n{err}",
     "Не удалось загрузить Whisper {size}:\n{err}": "Failed to load Whisper {size}:\n{err}",
     "Не удалось загрузить {model}:\n{err}": "Failed to load {model}:\n{err}",
     "VoiceButton — не хватает видеопамяти": "VoiceButton — Not Enough VRAM",
@@ -1134,6 +1135,26 @@ def resolve_engine(device):
     return ENGINE
 
 
+def warm_engine_with_fallback(kind, device, compute_type, load):
+    """Load + warm the engine in one place (H20).
+
+    load(kind, device, compute_type) -> (engine, device_used). A CUDA failure on
+    load OR on the first real call (warmup: cuBLAS is initialised lazily) rebuilds
+    the engine on CPU int8; a CPU failure is raised for the caller to report."""
+    engine, dev_used = load(kind, device, compute_type)
+    try:
+        engine.warmup()
+        return engine, dev_used
+    except Exception as e:
+        if dev_used != "cuda":
+            log.error(f"Engine warmup failed: {e}")
+            raise
+        log.warning(f"CUDA warmup failed ({e}) — retrying on CPU int8")
+    engine, dev_used = load(kind, "cpu", "int8")
+    engine.warmup()
+    return engine, dev_used
+
+
 # A build whose default engine is GigaAM is the CPU release: it ships without
 # the CUDA runtime, so Whisper there must stay on CPU. Captured BEFORE the ini
 # is read (the ini may switch engines without changing the build).
@@ -1821,12 +1842,12 @@ def detect_device():
 def resolve_device():
     """DEVICE config -> "cuda" / "cpu". The CPU release ships without the CUDA
     runtime, so it never picks CUDA even on a machine that has an NVIDIA GPU."""
+    if CPU_BUILD:
+        log.info(f"CPU build — device forced to cpu (config: {DEVICE})")
+        return "cpu"
     if DEVICE != "auto":
         log.info(f"Device from config: {DEVICE}")
         return DEVICE
-    if CPU_BUILD:
-        log.info("CPU build — device forced to cpu")
-        return "cpu"
     return detect_device()[0]
 
 
@@ -2689,17 +2710,19 @@ def run_selftest(wav_paths, engine_override=None, device_override=None, loopback
     try:
         device = resolve_device()
         kind = resolve_engine(device)
-        if kind == "whisper":
-            from faster_whisper import WhisperModel
-            kwargs = dict(device=device,
-                          compute_type="int8_float16" if device == "cuda" else "int8")
-            if MODEL_CACHE_DIR:
-                kwargs["download_root"] = MODEL_CACHE_DIR
-            eng = WhisperEngine(WhisperModel(MODEL_SIZE, **kwargs))
-        else:
-            eng = GigaAMEngine(_load_gigaam(GIGAAM_MODEL))
+
+        def _load(kind_, dev_, ct_):
+            if kind_ == "whisper":
+                from faster_whisper import WhisperModel
+                kwargs = dict(device=dev_,
+                              compute_type="int8_float16" if dev_ == "cuda" else "int8")
+                if MODEL_CACHE_DIR:
+                    kwargs["download_root"] = MODEL_CACHE_DIR
+                return WhisperEngine(WhisperModel(MODEL_SIZE, **kwargs)), dev_
+            return GigaAMEngine(_load_gigaam(GIGAAM_MODEL)), dev_
+
+        eng, device = warm_engine_with_fallback(kind, device, None, _load)
         report.update(engine=eng.describe(), device=device)
-        eng.warmup()
         clips = [(Path(p).name, _read_wav16(p)) for p in wav_paths]
         if not clips:
             clips = [("silence-1s", np.zeros(SAMPLE_RATE, dtype=np.float32))]
@@ -2855,32 +2878,36 @@ def main():
     # Choose and load the engine. GigaAM on CPU (unless forced to Whisper);
     # Whisper on CUDA (or when forced via [model] engine = whisper).
     engine_kind = resolve_engine(device)
-    if engine_kind == "whisper":
+    if engine_kind == "whisper" and not is_model_cached(MODEL_SIZE) and not _ini_has_model_size():
         # First run on a new machine: pick a model BEFORE the default one
         # downloads (fresh machine, nothing cached, nothing chosen in ini yet).
-        if not is_model_cached(MODEL_SIZE) and not _ini_has_model_size():
-            log.info("First run: showing model chooser (nothing cached, no ini choice).")
-            chosen = show_model_chooser()
-            if chosen:
-                MODEL_SIZE = chosen
-                try:
-                    _save_ini_setting("model", "size", chosen)
-                except Exception as e:
-                    log.warning(f"Could not save model choice to ini: {e}")
-        # Load model (with VRAM check + loading window)
-        model, device = load_model_with_ui(MODEL_SIZE, device, compute_type, MODEL_CACHE_DIR)
-        engine = WhisperEngine(model)
-    else:
-        engine = GigaAMEngine(load_gigaam_with_ui(GIGAAM_MODEL))
+        log.info("First run: showing model chooser (nothing cached, no ini choice).")
+        chosen = show_model_chooser()
+        if chosen:
+            MODEL_SIZE = chosen
+            try:
+                _save_ini_setting("model", "size", chosen)
+            except Exception as e:
+                log.warning(f"Could not save model choice to ini: {e}")
 
-    # Warm up so the first real dictation is not slow (first transcribe
-    # triggers CUDA kernel init / lazy loading — used to cost ~10s).
+    def _load_engine(kind_, device_, compute_type_):
+        if kind_ == "whisper":
+            m, dev_used = load_model_with_ui(MODEL_SIZE, device_, compute_type_, MODEL_CACHE_DIR)
+            return WhisperEngine(m), dev_used
+        return GigaAMEngine(load_gigaam_with_ui(GIGAAM_MODEL)), device_
+
+    # Load + warm up through ONE factory (H20): a CUDA failure at load OR at the
+    # first real call (lazy cuBLAS init) falls back to CPU instead of leaving a
+    # green tray with a dead engine.
+    t0 = time.time()
     try:
-        t0 = time.time()
-        engine.warmup()
+        engine, device = warm_engine_with_fallback(engine_kind, device, compute_type, _load_engine)
         log.info(f"Engine {engine.describe()} ready, warmed up in {time.time() - t0:.1f}s")
     except Exception as e:
-        log.error(f"Warmup failed: {e}")
+        log.error(f"Engine failed to start: {e}")
+        show_error_dialog(T("VoiceButton — ошибка"),
+                          T("Движок не запустился:\n{err}").format(err=e))
+        sys.exit(1)
 
     # Show notification if running on CPU (no NVIDIA driver)
     if device == "cpu":
