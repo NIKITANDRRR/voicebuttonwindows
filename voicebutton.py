@@ -143,6 +143,10 @@ _EN = {
     "Закрыть": "Close",
     "Текст не вставлен: окно сменилось. Текст в истории — {K}.":
         "Not pasted: the window changed. The text is in history — {K}.",
+    "Ошибка записи встречи: файл может быть неполным ({e})":
+        "Meeting recording error: the file may be incomplete ({e})",
+    "Ошибка записи онлайн-встречи: файл может быть неполным ({e})":
+        "Online meeting recording error: the file may be incomplete ({e})",
     "Страница релизов": "Releases page",
     "Папка расшифровок": "Transcripts folder",
     # hotkey dialog
@@ -2842,13 +2846,16 @@ def main():
                  "from_pref": False, "rate": SAMPLE_RATE, "shown_name": None}
     stream_ref = {"stream": None}
     # Meeting recording (F3): long capture to a WAV file, transcribed on stop.
-    meeting = {"active": False, "wav": None, "path": None, "started": 0.0}
+    meeting = {"active": False, "wav": None, "path": None, "started": 0.0,
+               "q": None, "q_lock": threading.Lock(), "writer": None, "error": None}
     # Online meeting (F2): system sound (WASAPI loopback) + own mic (WASAPI
     # shared, so the meeting app keeps its microphone) as two tracks, each
     # written to its own WAV, transcribed and interleaved on stop.
     online = {"active": False, "pa": None, "lb": None, "mic": None,
-              "lb_wav": None, "mic_wav": None, "base": None, "started": 0.0}
+              "lb_wav": None, "mic_wav": None, "base": None, "started": 0.0,
+              "lb_q": None, "mic_q": None, "lb_t": None, "mic_t": None, "error": None}
     silent_hint = {"at": 0.0}
+    status_warned = {"at": 0.0}
 
     # ── State ───────────────────────────────────────────────
     recording = {"active": False, "frames": [], "lock": threading.Lock()}
@@ -2885,6 +2892,11 @@ def main():
     # ── Audio ───────────────────────────────────────────────
     def audio_callback(indata, frames, time_info, status):
         # feed the level bar (portaudio thread: only cheap math here)
+        if status:
+            _now = time.monotonic()
+            if _now - status_warned["at"] > 30:
+                status_warned["at"] = _now
+                log.warning(f"Audio callback status: {status}")
         block = indata[:, 0]
         overlay["level"] = float(np.sqrt(np.mean(block ** 2)))
         if recording["active"]:
@@ -2892,11 +2904,12 @@ def main():
                 if recording["active"]:
                     recording["frames"].append(indata.copy())
         if meeting["active"]:
-            if meeting["wav"] is not None:
-                try:
-                    meeting["wav"].writeframes((block * 32767.0).astype(np.int16).tobytes())
-                except Exception:
-                    pass
+            with meeting["q_lock"]:
+                if meeting["active"] and meeting["q"] is not None:
+                    try:
+                        meeting["q"].put_nowait((block * 32767.0).astype(np.int16).tobytes())
+                    except Exception:
+                        pass
 
     def play_beep(freq, dur=0.12, kind=None):
         """Non-blocking beep; a worker thread so winsound never stalls the hook.
@@ -3307,6 +3320,22 @@ def main():
             log.exception("Meeting transcription failed")
             set_tray(False, T("Ошибка (см. журнал)"))
 
+    def _meeting_writer(q, wf):
+        # The WAV is written HERE, not in the PortAudio callback: a disk stall
+        # or a full disk used to be swallowed by `except: pass` in the callback
+        # (REC kept glowing on a dead file). The error lands in meeting["error"].
+        while True:
+            b = q.get()
+            if b is None:
+                break
+            if meeting["error"] is not None:
+                continue          # already failed — keep draining to the sentinel
+            try:
+                wf.writeframes(b)
+            except Exception as e:
+                meeting["error"] = e
+                log.error(f"Meeting WAV write failed: {e}")
+
     def start_meeting():
         if recording["active"]:
             log.warning("Cannot start a meeting while a dictation is in progress")
@@ -3323,7 +3352,11 @@ def main():
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(int(mic_state.get("rate", SAMPLE_RATE)))
-        meeting.update(active=True, wav=wf, path=wav, started=time.time())
+        q = queue.Queue()
+        meeting.update(active=True, wav=wf, path=wav, started=time.time(), q=q, error=None)
+        wt = threading.Thread(target=_meeting_writer, args=(q, wf), daemon=True, name="meeting-writer")
+        meeting["writer"] = wt
+        wt.start()
         play_beep(880, 0.10)
         set_tray(True, T("● Запись встречи…"))
         log.info(f"Meeting recording started: {wav} @ {mic_state.get('rate')} Hz")
@@ -3333,15 +3366,25 @@ def main():
     def stop_meeting():
         if not meeting["active"]:
             return
-        meeting["active"] = False
+        with meeting["q_lock"]:
+            meeting["active"] = False
+            if meeting["q"] is not None:
+                meeting["q"].put(None)      # sentinel after any queued callback block
+        if not recording["active"]:
+            close_stream()                  # no more callbacks from now on
+        wt = meeting.get("writer")
+        if wt is not None:
+            wt.join(timeout=10)             # drain the queue before closing the WAV
+            meeting["writer"] = None
         if meeting["wav"] is not None:
             try:
                 meeting["wav"].close()
             except Exception:
                 pass
             meeting["wav"] = None
-        if not recording["active"]:
-            close_stream()
+        if meeting.get("error") is not None:
+            log.error(f"Meeting recording write error: {meeting['error']}")
+            _notify(T("Ошибка записи встречи: файл может быть неполным ({e})").format(e=meeting["error"]))
         set_tray(False, T("Идёт распознавание встречи…"))
         log.info(f"Meeting recording stopped: {meeting['path']} "
                  f"({time.time() - meeting['started']:.0f}s)")
@@ -3369,6 +3412,7 @@ def main():
             _notify(T("Захват системного звука недоступен: нет библиотеки PyAudioWPatch"))
             return False
         pa, lb_s, mic_s, lb_wf, mic_wf = None, None, None, None, None
+        q_lb = q_mic = lb_t = mic_t = None
         try:
             pa = pyaudio.PyAudio()
             wasapi = next((pa.get_host_api_info_by_index(i) for i in range(pa.get_host_api_count())
@@ -3407,43 +3451,64 @@ def main():
                 wf.setsampwidth(2)
                 wf.setframerate(rate)
 
-            def _writer(channels, wf, rate, t0):
-                # PortAudio callback thread: cheap math only. Each WAV follows
-                # WALL time — a loopback that delivers no frames while nothing
-                # plays is padded with silence, so the two tracks stay aligned.
-                written = 0
-
+            def _writer(channels, q, rate, t0):
+                # PortAudio callback thread: only pack + enqueue (cheap). The
+                # WAV I/O (and its errors) live in the pump thread below.
                 def _cb(in_data, frame_count, time_info, status):
-                    nonlocal written
                     try:
                         x = np.frombuffer(in_data, dtype=np.int16)
                         if channels > 1:
                             x = x.reshape(-1, channels).mean(axis=1)
-                        now_m = int((time.monotonic() - t0) * rate)
+                        q.put_nowait((int((time.monotonic() - t0) * rate), frame_count,
+                                      x.astype(np.int16).tobytes()))
+                    except Exception:
+                        pass
+                    return (None, pyaudio.paContinue)
+                return _cb
+
+            def _pump(q, wf, rate):
+                # Each WAV follows WALL time: a loopback that delivers no frames
+                # while nothing plays is padded with silence, so the two tracks
+                # stay aligned. Write errors land in online["error"] (was
+                # `except: pass` inside the callback).
+                written = 0
+                err = None
+                while True:
+                    item = q.get()
+                    if item is None:
+                        break
+                    if err is not None:
+                        continue        # keep draining to the sentinel
+                    now_m, frame_count, payload = item
+                    try:
                         gap = now_m - written - frame_count
                         if gap > rate * 60:
-                            # A multi-minute "gap" is a stall, not a loopback pause:
-                            # never pad an hour of silence (was np.zeros(gap) in the callback).
                             log.warning(f"Online writer: gap {gap / rate:.0f} s — resync without padding")
                             gap = 0
                             written = now_m - frame_count
                         elif gap > rate // 4:
                             wf.writeframes(np.zeros(gap, dtype=np.int16).tobytes())
                             written += gap
-                        wf.writeframes(x.astype(np.int16).tobytes())
+                        wf.writeframes(payload)
                         written += frame_count
-                    except Exception:
-                        pass
-                    return (None, pyaudio.paContinue)
-                return _cb
+                    except Exception as e:
+                        err = e
+                        online["error"] = e
+                        log.error(f"Online WAV write failed: {e}")
+
+            q_lb, q_mic = queue.Queue(), queue.Queue()
             t0_wall = time.time()
             t0 = time.monotonic()   # gap accounting must not depend on the wall clock
+            lb_t = threading.Thread(target=_pump, args=(q_lb, lb_wf, lb_rate), daemon=True)
+            mic_t = threading.Thread(target=_pump, args=(q_mic, mic_wf, mic_rate), daemon=True)
+            lb_t.start()
+            mic_t.start()
             lb_s = pa.open(format=pyaudio.paInt16, channels=lb_ch, rate=lb_rate, input=True,
                            input_device_index=lb_dev["index"], frames_per_buffer=max(1, int(lb_rate * 0.1)),
-                           stream_callback=_writer(lb_ch, lb_wf, lb_rate, t0))
+                           stream_callback=_writer(lb_ch, q_lb, lb_rate, t0))
             mic_s = pa.open(format=pyaudio.paInt16, channels=mic_ch, rate=mic_rate, input=True,
                             input_device_index=mic_idx, frames_per_buffer=max(1, int(mic_rate * 0.1)),
-                            stream_callback=_writer(mic_ch, mic_wf, mic_rate, t0))
+                            stream_callback=_writer(mic_ch, q_mic, mic_rate, t0))
             lb_s.start_stream()
             mic_s.start_stream()
         except Exception as e:
@@ -3452,6 +3517,18 @@ def main():
                 if s is not None:
                     try:
                         s.close()
+                    except Exception:
+                        pass
+            for q in (q_lb, q_mic):        # stop the pump threads, if they were started
+                if q is not None:
+                    try:
+                        q.put(None)
+                    except Exception:
+                        pass
+            for t in (lb_t, mic_t):
+                if t is not None:
+                    try:
+                        t.join(timeout=2)
                     except Exception:
                         pass
             for wf in (lb_wf, mic_wf):
@@ -3468,6 +3545,7 @@ def main():
             _notify(T("Не удалось начать онлайн-встречу: {e}").format(e=e))
             return False
         online.update(active=True, pa=pa, lb=lb_s, mic=mic_s, lb_wav=lb_wf, mic_wav=mic_wf,
+                      lb_q=q_lb, mic_q=q_mic, lb_t=lb_t, mic_t=mic_t, error=None,
                       base=str(base), started=t0_wall)
         play_beep(880, 0.10)
         set_tray(True, T("● Онлайн-встреча…"))
@@ -3487,9 +3565,24 @@ def main():
                     s.close()
                 except Exception:
                     pass
-        for k in ("lb_wav", "mic_wav"):
-            wf = online.get(k)
-            online[k] = None
+        # Streams are stopped (no more callbacks): sentinel -> join -> close WAV.
+        for qk, tk, wk in (("lb_q", "lb_t", "lb_wav"), ("mic_q", "mic_t", "mic_wav")):
+            q = online.get(qk)
+            online[qk] = None
+            t = online.get(tk)
+            online[tk] = None
+            if q is not None:
+                try:
+                    q.put(None)
+                except Exception:
+                    pass
+            if t is not None:
+                try:
+                    t.join(timeout=10)
+                except Exception:
+                    pass
+            wf = online.get(wk)
+            online[wk] = None
             if wf is not None:
                 try:
                     wf.close()
@@ -3507,6 +3600,9 @@ def main():
         if not online["active"]:
             return
         _close_online()
+        if online.get("error") is not None:
+            log.error(f"Online meeting write error: {online['error']}")
+            _notify(T("Ошибка записи онлайн-встречи: файл может быть неполным ({e})").format(e=online["error"]))
         set_tray(False, T("Идёт распознавание онлайн-встречи…"))
         log.info(f"Online meeting stopped: {online['base']}-system/-mic.wav "
                  f"({time.time() - online['started']:.0f}s)")
@@ -4104,7 +4200,14 @@ def main():
         except Exception:
             pass
         if meeting["active"]:
-            meeting["active"] = False
+            with meeting["q_lock"]:
+                meeting["active"] = False
+                if meeting["q"] is not None:
+                    meeting["q"].put(None)
+            wt = meeting.get("writer")
+            if wt is not None:
+                wt.join(timeout=3)
+                meeting["writer"] = None
             if meeting["wav"] is not None:
                 try:
                     meeting["wav"].close()

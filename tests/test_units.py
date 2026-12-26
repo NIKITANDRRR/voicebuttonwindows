@@ -705,6 +705,18 @@ def test_paste_goes_through_one_serialized_worker():
     assert "clipboard_seq()" in src
 
 
+def test_meeting_and_online_wav_written_off_the_callback():
+    import inspect
+    src = inspect.getsource(vb.main)
+    assert 'def _meeting_writer(q, wf):' in src
+    assert 'meeting["q"].put_nowait(' in src
+    assert 'def _pump(q, wf, rate):' in src
+    assert 'q.put_nowait((int((time.monotonic() - t0) * rate), frame_count,' in src
+    # the callback must not touch the wave file any more
+    cb = src[src.index("def audio_callback"):src.index("def audio_callback") + 1600]
+    assert ".writeframes(" not in cb
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
