@@ -2549,7 +2549,7 @@ def main():
                  "from_pref": False, "rate": SAMPLE_RATE, "shown_name": None}
     stream_ref = {"stream": None}
     # Meeting recording (F3): long capture to a WAV file, transcribed on stop.
-    meeting = {"active": False, "frames": [], "wav": None, "path": None, "started": 0.0}
+    meeting = {"active": False, "wav": None, "path": None, "started": 0.0}
     # Online meeting (F2): system sound (WASAPI loopback) + own mic (WASAPI
     # shared, so the meeting app keeps its microphone) as two tracks, each
     # written to its own WAV, transcribed and interleaved on stop.
@@ -2596,7 +2596,6 @@ def main():
         if recording["active"]:
             recording["frames"].append(indata.copy())
         if meeting["active"]:
-            meeting["frames"].append(indata.copy())
             if meeting["wav"] is not None:
                 try:
                     meeting["wav"].writeframes((block * 32767.0).astype(np.int16).tobytes())
@@ -3002,7 +3001,7 @@ def main():
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(int(mic_state.get("rate", SAMPLE_RATE)))
-        meeting.update(active=True, frames=[], wav=wf, path=wav, started=time.time())
+        meeting.update(active=True, wav=wf, path=wav, started=time.time())
         play_beep(880, 0.10)
         set_tray(True, T("● Запись встречи…"))
         log.info(f"Meeting recording started: {wav} @ {mic_state.get('rate')} Hz")
