@@ -817,6 +817,13 @@ def _run_with_progress(title, work):
     lbl = tk.Label(root, text="")
     lbl.pack(padx=16, pady=(0, 14))
 
+    def _hide():
+        # Closing the progress window must not abandon the job: hide it and
+        # let the worker finish — the result is still saved and returned
+        # (before: mainloop ended -> result None -> the caller crashed).
+        root.withdraw()
+    root.protocol("WM_DELETE_WINDOW", _hide)
+
     def _poll():
         if latest.get("done") is not None:
             bar["maximum"] = max(latest.get("total", 1), 1)
@@ -1602,8 +1609,18 @@ def open_input_stream(dev, callback):
     raise last_err or RuntimeError("no usable input format")
 
 
-def get_vram_mb():
-    """Get GPU VRAM in MB via nvidia-smi. Returns None if unavailable."""
+_VRAM_CACHE = {"at": 0.0, "mb": None}
+
+
+def get_vram_mb(force=False):
+    """Get GPU VRAM in MB via nvidia-smi. Returns None if unavailable.
+
+    Cached for 10 min: the tray menu is rebuilt after every dictation, and
+    two nvidia-smi runs (5 s timeout each) on the paste path cost up to 10 s."""
+    now = time.time()
+    if not force and _VRAM_CACHE["at"] and now - _VRAM_CACHE["at"] < 600:
+        return _VRAM_CACHE["mb"]
+    vram = None
     try:
         kwargs = {"capture_output": True, "text": True, "timeout": 5}
         if sys.platform == "win32":
@@ -1613,15 +1630,18 @@ def get_vram_mb():
             **kwargs,
         )
         if result.returncode == 0 and result.stdout.strip():
-            return int(result.stdout.strip().split("\n")[0])
+            vram = int(result.stdout.strip().split("\n")[0])
     except Exception:
         pass
-    return None
+    _VRAM_CACHE["at"] = now
+    _VRAM_CACHE["mb"] = vram
+    return vram
 
 
-def recommend_model():
+def recommend_model(vram=None):
     """Pick a Whisper size that fits the local hardware. Returns (size, reason)."""
-    vram = get_vram_mb()
+    if vram is None:
+        vram = get_vram_mb()
     if vram is None:
         return ("small", T("нет NVIDIA GPU — small на CPU (int8)"))
     gb = vram / 1024
@@ -1754,8 +1774,8 @@ def show_model_chooser():
     import tkinter as tk
     from tkinter import ttk
 
-    rec, reason = recommend_model()
     vram = get_vram_mb()
+    rec, reason = recommend_model(vram)
     sizes = ("tiny", "base", "small", "medium", "large-v2", "large-v3")
 
     root = tk.Tk()
@@ -2975,11 +2995,12 @@ def main():
                 log.info(f">> {text}")
 
             if text:
-                history["items"].append(text)
-                if len(history["items"]) > HISTORY_SIZE:
-                    history["items"] = history["items"][-HISTORY_SIZE:]
-                history["index"] = 0
-                update_history_menu()
+                if not LITE:
+                    history["items"].append(text)
+                    if len(history["items"]) > HISTORY_SIZE:
+                        history["items"] = history["items"][-HISTORY_SIZE:]
+                    history["index"] = 0
+                    update_history_menu()
                 paste_text(text)
             else:
                 log.info("(no speech detected)")
@@ -3924,8 +3945,8 @@ def main():
 
     def build_model_menu():
         """Items for the Model submenu: GPU advice + model picker."""
-        rec, reason = recommend_model()
         vram = get_vram_mb()
+        rec, reason = recommend_model(vram)
         items = [
             pystray.MenuItem(T("Текущий: {name}").format(name=f"Whisper {MODEL_SIZE} ({device})"), None, enabled=False),
             pystray.MenuItem(f"GPU: {reason}", None, enabled=False),

@@ -550,6 +550,37 @@ def test_gigaam_transcribe_splits_long_spans():
     assert len(lens) >= 3, lens
 
 
+def test_progress_window_close_does_not_abandon_work():
+    import inspect
+    src = inspect.getsource(vb._run_with_progress)
+    assert "WM_DELETE_WINDOW" in src and "withdraw" in src
+
+
+def test_get_vram_mb_is_cached():
+    calls = []
+    orig_run, orig_at = vb.subprocess.run, dict(vb._VRAM_CACHE)
+
+    class _R:
+        returncode = 0
+        stdout = "6144\n"
+
+    def fake_run(*a, **k):
+        calls.append(1)
+        return _R()
+
+    vb.subprocess.run = fake_run
+    vb._VRAM_CACHE.update(at=0.0, mb=None)
+    try:
+        v1 = vb.get_vram_mb()
+        v2 = vb.get_vram_mb()
+        v3 = vb.get_vram_mb(force=True)
+    finally:
+        vb.subprocess.run = orig_run
+        vb._VRAM_CACHE.update(orig_at)
+    assert v1 == v2 == v3 == 6144
+    assert len(calls) == 2  # cached + forced
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
