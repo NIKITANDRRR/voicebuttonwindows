@@ -72,6 +72,7 @@ LOG_MAX_BYTES = 1_048_576  # 1 MB per file
 LOG_BACKUP_COUNT = 3       # keep last 3 rotated files (4 MB total max)
 APP_VERSION = "1.7.4"
 LOG_TEXTS = False          # write dictation texts into the log (privacy: off by default)
+LOG_WINDOW_TITLES = False  # write the foreground window title (client/e-mail subj.) into the log (privacy: off)
 MEETING_DIR = os.path.join(Path.home(), "Documents", "VoiceButton", "Meetings")
 MEETING_HOTKEY = ""        # meeting record toggle key; empty = tray only
 ONLINE_HOTKEY = ""         # online meeting (system sound + mic) toggle key; empty = tray only
@@ -342,6 +343,10 @@ if LOG_FILE:
 CONFIG_FILE = Path(
     sys.executable if getattr(sys, "frozen", False) else __file__
 ).with_suffix(".ini")
+# README and voicebutton.ini.example said "voicebutton.ini": accept it as a
+# fallback when the per-exe name (voicebutton-cpu.ini …) does not exist.
+if not CONFIG_FILE.exists() and CONFIG_FILE.with_name("voicebutton.ini").exists():
+    CONFIG_FILE = CONFIG_FILE.with_name("voicebutton.ini")
 
 
 def _load_config_file():
@@ -349,11 +354,11 @@ def _load_config_file():
     global ENGINE, GIGAAM_MODEL, TERM_FIXES
     global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, HISTORY_SIZE, INITIAL_PROMPT, VOCABULARY, MODEL_CACHE_DIR
     global SOUND_FEEDBACK, OVERLAY_ENABLED, BEEP_START, BEEP_STOP
-    global LOG_TEXTS, MEETING_DIR, MEETING_HOTKEY, ONLINE_HOTKEY, HELP_HOTKEY, UI_LANGUAGE
+    global LOG_TEXTS, LOG_WINDOW_TITLES, MEETING_DIR, MEETING_HOTKEY, ONLINE_HOTKEY, HELP_HOTKEY, UI_LANGUAGE
     global PASTE_LOCALE, PASTE_FORMAT
 
     import configparser
-    parser = configparser.ConfigParser()
+    parser = configparser.ConfigParser(interpolation=None)  # literal %USERPROFILE% etc.
     if not CONFIG_FILE.exists():
         return
     if not parser.read(CONFIG_FILE, encoding="utf-8"):
@@ -361,62 +366,68 @@ def _load_config_file():
         return
     log.info(f"Config loaded: {CONFIG_FILE}")
 
-    MODEL_SIZE = parser.get("model", "size", fallback=MODEL_SIZE)
-    DEVICE = parser.get("model", "device", fallback=DEVICE).lower()
-    COMPUTE_TYPE = parser.get("model", "compute", fallback=COMPUTE_TYPE).lower()
-    _engine = parser.get("model", "engine", fallback=ENGINE).strip().lower()
-    if _engine in ("auto", "gigaam", "whisper"):
-        ENGINE = _engine
-    else:
-        log.warning(f"Unknown engine '{_engine}' in {CONFIG_FILE} — keeping '{ENGINE}'")
-    GIGAAM_MODEL = parser.get("model", "gigaam", fallback=GIGAAM_MODEL).strip() or GIGAAM_MODEL
-    BEAM_SIZE = parser.getint("model", "beam", fallback=BEAM_SIZE)
-    _lang = parser.get("model", "language", fallback=LANGUAGE).strip().lower()
-    LANGUAGE = None if _lang in ("", "auto") else _lang
+    try:
+        MODEL_SIZE = parser.get("model", "size", fallback=MODEL_SIZE)
+        DEVICE = parser.get("model", "device", fallback=DEVICE).lower()
+        COMPUTE_TYPE = parser.get("model", "compute", fallback=COMPUTE_TYPE).lower()
+        _engine = parser.get("model", "engine", fallback=ENGINE).strip().lower()
+        if _engine in ("auto", "gigaam", "whisper"):
+            ENGINE = _engine
+        else:
+            log.warning(f"Unknown engine '{_engine}' in {CONFIG_FILE} — keeping '{ENGINE}'")
+        GIGAAM_MODEL = parser.get("model", "gigaam", fallback=GIGAAM_MODEL).strip() or GIGAAM_MODEL
+        BEAM_SIZE = max(1, parser.getint("model", "beam", fallback=BEAM_SIZE))
+        _lang = parser.get("model", "language", fallback=LANGUAGE).strip().lower()
+        LANGUAGE = None if _lang in ("", "auto") else _lang
 
-    _mic = parser.get("audio", "mic", fallback="").strip()
-    MIC_DEVICE = _mic if _mic else None
+        _mic = parser.get("audio", "mic", fallback="").strip()
+        MIC_DEVICE = _mic if _mic else None
 
-    HOTKEY = parser.get("hotkeys", "ptt", fallback=HOTKEY).strip().lower()
-    CONTINUOUS_HOTKEY = parser.get("hotkeys", "continuous", fallback=CONTINUOUS_HOTKEY).strip().lower()
-    HISTORY_KEY = parser.get("hotkeys", "history", fallback=HISTORY_KEY).strip().lower()
-    HISTORY_SIZE = parser.getint("hotkeys", "history_size", fallback=HISTORY_SIZE)
-    MEETING_HOTKEY = parser.get("hotkeys", "meeting", fallback=MEETING_HOTKEY).strip().lower()
-    ONLINE_HOTKEY = parser.get("hotkeys", "online", fallback=ONLINE_HOTKEY).strip().lower()
-    HELP_HOTKEY = parser.get("hotkeys", "help", fallback=HELP_HOTKEY).strip().lower()
-    _ui = parser.get("ui", "language", fallback=UI_LANGUAGE).strip().lower()
-    PASTE_LOCALE = parser.get("paste", "locale", fallback=PASTE_LOCALE).strip().lower()
-    PASTE_FORMAT = parser.get("paste", "format", fallback=PASTE_FORMAT).strip().lower()
-    if _ui in ("auto", "ru", "en"):
-        UI_LANGUAGE = _ui
+        HOTKEY = parser.get("hotkeys", "ptt", fallback=HOTKEY).strip().lower()
+        CONTINUOUS_HOTKEY = parser.get("hotkeys", "continuous", fallback=CONTINUOUS_HOTKEY).strip().lower()
+        HISTORY_KEY = parser.get("hotkeys", "history", fallback=HISTORY_KEY).strip().lower()
+        HISTORY_SIZE = max(1, parser.getint("hotkeys", "history_size", fallback=HISTORY_SIZE))
+        MEETING_HOTKEY = parser.get("hotkeys", "meeting", fallback=MEETING_HOTKEY).strip().lower()
+        ONLINE_HOTKEY = parser.get("hotkeys", "online", fallback=ONLINE_HOTKEY).strip().lower()
+        HELP_HOTKEY = parser.get("hotkeys", "help", fallback=HELP_HOTKEY).strip().lower()
+        _ui = parser.get("ui", "language", fallback=UI_LANGUAGE).strip().lower()
+        PASTE_LOCALE = parser.get("paste", "locale", fallback=PASTE_LOCALE).strip().lower()
+        PASTE_FORMAT = parser.get("paste", "format", fallback=PASTE_FORMAT).strip().lower()
+        if _ui in ("auto", "ru", "en"):
+            UI_LANGUAGE = _ui
 
-    SOUND_FEEDBACK = parser.getboolean("feedback", "sound", fallback=SOUND_FEEDBACK)
-    # Per-beep switches: default to the master value, so old ini files keep working.
-    BEEP_START = parser.getboolean("feedback", "beep_start", fallback=SOUND_FEEDBACK)
-    BEEP_STOP = parser.getboolean("feedback", "beep_stop", fallback=SOUND_FEEDBACK)
-    OVERLAY_ENABLED = parser.getboolean("feedback", "overlay", fallback=OVERLAY_ENABLED)
-    LOG_TEXTS = parser.getboolean("log", "texts", fallback=LOG_TEXTS)
-    _mdir = parser.get("meetings", "dir", fallback="").strip()
-    if _mdir:
-        MEETING_DIR = os.path.expandvars(os.path.expanduser(_mdir))
+        SOUND_FEEDBACK = parser.getboolean("feedback", "sound", fallback=SOUND_FEEDBACK)
+        # Per-beep switches: default to the master value, so old ini files keep working.
+        BEEP_START = parser.getboolean("feedback", "beep_start", fallback=SOUND_FEEDBACK)
+        BEEP_STOP = parser.getboolean("feedback", "beep_stop", fallback=SOUND_FEEDBACK)
+        OVERLAY_ENABLED = parser.getboolean("feedback", "overlay", fallback=OVERLAY_ENABLED)
+        LOG_TEXTS = parser.getboolean("log", "texts", fallback=LOG_TEXTS)
+        LOG_WINDOW_TITLES = parser.getboolean("log", "titles", fallback=LOG_WINDOW_TITLES)
+        _mdir = parser.get("meetings", "dir", fallback="").strip()
+        if _mdir:
+            MEETING_DIR = os.path.expandvars(os.path.expanduser(_mdir))
 
-    _prompt = parser.get("prompt", "initial_prompt", fallback="").strip()
-    if _prompt:
-        INITIAL_PROMPT = _prompt
-    _terms = parser.get("prompt", "terms", fallback="").strip()
-    if _terms:
-        VOCABULARY = [t.strip() for t in _terms.split(",") if t.strip()]
-    _fix = parser.get("prompt", "fix", fallback="").strip()
-    if _fix:
-        TERM_FIXES = {**TERM_FIXES, **parse_term_fixes(_fix)}
+        _prompt = parser.get("prompt", "initial_prompt", fallback="").strip()
+        if _prompt:
+            INITIAL_PROMPT = _prompt
+        _terms = parser.get("prompt", "terms", fallback="").strip()
+        if _terms:
+            VOCABULARY = [t.strip() for t in _terms.split(",") if t.strip()]
+        _fix = parser.get("prompt", "fix", fallback="").strip()
+        if _fix:
+            TERM_FIXES = {**TERM_FIXES, **parse_term_fixes(_fix)}
 
-    _cache = parser.get("model", "cache_dir", fallback="").strip()
-    if _cache:
-        # a relative cache_dir is relative to the ini/exe folder, so the whole
-        # folder (exe + ini + model\) can be moved or handed to another PC
-        if not os.path.isabs(_cache):
-            _cache = os.path.normpath(os.path.join(str(CONFIG_FILE.parent), _cache))
-        MODEL_CACHE_DIR = _cache
+        _cache = parser.get("model", "cache_dir", fallback="").strip()
+        if _cache:
+            # a relative cache_dir is relative to the ini/exe folder, so the whole
+            # folder (exe + ini + model\) can be moved or handed to another PC
+            if not os.path.isabs(_cache):
+                _cache = os.path.normpath(os.path.join(str(CONFIG_FILE.parent), _cache))
+            MODEL_CACHE_DIR = _cache
+    except Exception as e:
+        # A malformed value (e.g. beam = abc) must not kill the app at import
+        # time: log it and keep the code defaults for the rest.
+        log.warning(f"Config {CONFIG_FILE} invalid ({e}) — remaining settings keep defaults")
 
 
 def build_initial_prompt():
@@ -1664,8 +1675,10 @@ def _save_ini_setting(section, key, value):
     """Insert or replace a key in voicebutton.ini, preserving comments/format."""
     try:
         lines = CONFIG_FILE.read_text(encoding="utf-8").splitlines() if CONFIG_FILE.exists() else []
-    except Exception:
-        lines = []
+    except Exception as e:
+        # Never rebuild the file from an unreadable one: that would wipe the config
+        log.warning(f"Cannot read {CONFIG_FILE} ({e}) — settings not changed")
+        return
     out, in_section, replaced = [], False, False
     for line in lines:
         stripped = line.strip()
@@ -1690,7 +1703,9 @@ def _save_ini_setting(section, key, value):
         out.append("")
         out.append(f"[{section}]")
         out.append(f"{key} = {value}")
-    CONFIG_FILE.write_text("\n".join(out).lstrip() + "\n", encoding="utf-8")
+    _tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+    _tmp.write_text("\n".join(out).lstrip() + "\n", encoding="utf-8")
+    os.replace(_tmp, CONFIG_FILE)
     log.info(f"Config saved: [{section}] {key} = {value} -> {CONFIG_FILE}")
 
 
@@ -1762,7 +1777,7 @@ def _ini_has_model_size():
     """True if voicebutton.ini has an active (uncommented) model size — i.e. the user already picked one."""
     try:
         import configparser
-        parser = configparser.ConfigParser()
+        parser = configparser.ConfigParser(interpolation=None)
         if not CONFIG_FILE.exists() or not parser.read(CONFIG_FILE, encoding="utf-8"):
             return False
         return parser.has_option("model", "size")
@@ -3167,8 +3182,15 @@ def main():
                         x = np.frombuffer(in_data, dtype=np.int16)
                         if channels > 1:
                             x = x.reshape(-1, channels).mean(axis=1)
-                        gap = int((time.time() - t0) * rate) - written - frame_count
-                        if gap > rate // 4:
+                        now_m = int((time.monotonic() - t0) * rate)
+                        gap = now_m - written - frame_count
+                        if gap > rate * 60:
+                            # A multi-minute "gap" is a stall, not a loopback pause:
+                            # never pad an hour of silence (was np.zeros(gap) in the callback).
+                            log.warning(f"Online writer: gap {gap / rate:.0f} s — resync without padding")
+                            gap = 0
+                            written = now_m - frame_count
+                        elif gap > rate // 4:
                             wf.writeframes(np.zeros(gap, dtype=np.int16).tobytes())
                             written += gap
                         wf.writeframes(x.astype(np.int16).tobytes())
@@ -3177,7 +3199,8 @@ def main():
                         pass
                     return (None, pyaudio.paContinue)
                 return _cb
-            t0 = time.time()
+            t0_wall = time.time()
+            t0 = time.monotonic()   # gap accounting must not depend on the wall clock
             lb_s = pa.open(format=pyaudio.paInt16, channels=lb_ch, rate=lb_rate, input=True,
                            input_device_index=lb_dev["index"], frames_per_buffer=max(1, int(lb_rate * 0.1)),
                            stream_callback=_writer(lb_ch, lb_wf, lb_rate, t0))
@@ -3208,7 +3231,7 @@ def main():
             _notify(T("Не удалось начать онлайн-встречу: {e}").format(e=e))
             return False
         online.update(active=True, pa=pa, lb=lb_s, mic=mic_s, lb_wav=lb_wf, mic_wav=mic_wf,
-                      base=str(base), started=t0)
+                      base=str(base), started=t0_wall)
         play_beep(880, 0.10)
         set_tray(True, T("● Онлайн-встреча…"))
         log.info(f"Online meeting started: system sound '{lb_dev['name']}' @ {lb_rate} Hz, "
@@ -3524,7 +3547,9 @@ def main():
                         exe = b.value.rsplit("\\", 1)[-1]
                 finally:
                     k32.CloseHandle(h)
-            return f"pid={pid.value} exe={exe} title={buf.value!r}"
+            if LOG_WINDOW_TITLES:
+                return f"pid={pid.value} exe={exe} title={buf.value!r}"
+            return f"pid={pid.value} exe={exe}"
         except Exception as e:
             return f"<unknown: {e}>"
 

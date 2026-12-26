@@ -1,8 +1,10 @@
 # VoiceButton — per-machine config (optional).
-# Copy to voicebutton.ini next to voicebutton.py (or next to the exe)
-# and uncomment what you want to override. Missing keys = code defaults
+# Copy next to voicebutton.py as voicebutton.ini (script) — or next to the exe:
+# the exe reads <exe-name>.ini (e.g. voicebutton-cpu.ini); voicebutton.ini is
+# accepted there as a fallback too.
+# Uncomment what you want to override. Missing keys = code defaults
 # (medium model, auto GPU detect, Russian, F9/F10, system default mic).
-# voicebutton.ini itself is gitignored — each machine keeps its own.
+# The ini itself is gitignored — each machine keeps its own.
 
 [model]
 # size = medium          ; tiny / base / small / medium / large-v2 / large-v3
@@ -66,6 +68,9 @@
 # texts = false          ; false (default): dictation texts are NOT written to the
                          ; log (privacy; send the log anywhere without your words).
                          ; true = write them back (handy for your own debugging).
+# titles = false         ; false (default): the foreground window title (may contain
+                         ; a client name or an e-mail subject) is NOT logged.
+                         ; true = log it for diagnostics.
 
 [meetings]
 # dir =                  ; folder for meeting recordings; empty = Documents\VoiceButton\Meetings

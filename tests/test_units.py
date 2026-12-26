@@ -614,6 +614,37 @@ def test_open_input_stream_closes_stream_when_start_fails():
     assert closed, "the created-but-not-started stream must be closed"
 
 
+def test_config_file_handles_percent_and_zero_history_size():
+    import tempfile
+    saved = {k: getattr(vb, k) for k in ("CONFIG_FILE", "HISTORY_SIZE", "MEETING_DIR")}
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "voicebutton.ini"
+        p.write_text("[meetings]\ndir = %USERPROFILE%\\Documents\\VB-meet\n"
+                     "[hotkeys]\nhistory_size = 0\n", encoding="utf-8")
+        vb.CONFIG_FILE = p
+        try:
+            vb._load_config_file()          # %USERPROFILE% must not raise
+            assert vb.HISTORY_SIZE == 1     # 0 would grow the history without a bound
+            assert vb.MEETING_DIR.endswith("VB-meet")
+        finally:
+            vb.CONFIG_FILE = saved["CONFIG_FILE"]
+            vb.HISTORY_SIZE = saved["HISTORY_SIZE"]
+            vb.MEETING_DIR = saved["MEETING_DIR"]
+
+
+def test_config_file_bad_value_keeps_defaults():
+    import tempfile
+    saved = vb.CONFIG_FILE
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "voicebutton.ini"
+        p.write_text("[model]\nbeam = abc\n", encoding="utf-8")
+        vb.CONFIG_FILE = p
+        try:
+            vb._load_config_file()   # must log and continue, never kill the import
+        finally:
+            vb.CONFIG_FILE = saved
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
