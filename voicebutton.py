@@ -1150,11 +1150,198 @@ def paste_lcid():
 
 
 def _open_clipboard(u32):
+    owner = _clipboard_owner_hwnd()
     for _ in range(10):
-        if u32.OpenClipboard(None):
+        if u32.OpenClipboard(owner):
             return True
         time.sleep(0.05)
     return False
+
+
+_CLIP_OWNER = {"hwnd": None, "proc": None, "wndclass": None}
+
+
+def _clipboard_owner_hwnd():
+    """Hidden window used as the clipboard owner.
+
+    Win32 contract: OpenClipboard(NULL) + EmptyClipboard sets the clipboard
+    owner to NULL, and then SetClipboardData fails (MSDN SetClipboardData).
+    pyperclip creates an HWND for the same reason. Created once; None if it
+    cannot be created (then _open_clipboard falls back to NULL)."""
+    hwnd = _CLIP_OWNER.get("hwnd")
+    if hwnd:
+        return hwnd
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        u32 = ctypes.windll.user32
+        k32 = ctypes.windll.kernel32
+
+        u32.DefWindowProcW.restype = ctypes.c_ssize_t
+        u32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u32.RegisterClassW.restype = wintypes.ATOM
+        u32.RegisterClassW.argtypes = [ctypes.c_void_p]
+        u32.CreateWindowExW.restype = wintypes.HWND
+        u32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                                        wintypes.DWORD, ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                        ctypes.c_void_p, wintypes.HINSTANCE, ctypes.c_void_p]
+
+        WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
+                                     wintypes.WPARAM, wintypes.LPARAM)
+
+        def _wndproc(h, msg, wp, lp):
+            return u32.DefWindowProcW(h, msg, wp, lp)
+
+        proc = WNDPROC(_wndproc)
+
+        class WNDCLASSW(ctypes.Structure):
+            _fields_ = [("style", wintypes.UINT),
+                        ("lpfnWndProc", ctypes.c_void_p),
+                        ("cbClsExtra", ctypes.c_int),
+                        ("cbWndExtra", ctypes.c_int),
+                        ("hInstance", wintypes.HINSTANCE),
+                        ("hIcon", wintypes.HICON),
+                        ("hCursor", ctypes.c_void_p),
+                        ("hbrBackground", ctypes.c_void_p),
+                        ("lpszMenuName", wintypes.LPCWSTR),
+                        ("lpszClassName", wintypes.LPCWSTR)]
+
+        cls = f"VoiceButtonClipOwner{os.getpid()}"
+        wc = WNDCLASSW()
+        wc.lpfnWndProc = ctypes.cast(proc, ctypes.c_void_p)
+        wc.hInstance = k32.GetModuleHandleW(None)
+        wc.lpszClassName = cls
+        u32.RegisterClassW(ctypes.byref(wc))
+        h = u32.CreateWindowExW(0, cls, cls, 0, 0, 0, 0, 0, None, None, wc.hInstance, None)
+        if not h:
+            return None
+        _CLIP_OWNER.update(hwnd=h, proc=proc, wndclass=wc)   # keep refs alive
+        return h
+    except Exception:
+        return None
+
+
+def clipboard_seq():
+    """Clipboard sequence number: changes whenever the clipboard content changes."""
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+    try:
+        return int(ctypes.windll.user32.GetClipboardSequenceNumber())
+    except Exception:
+        return 0
+
+
+# GDI-handle clipboard formats: GetClipboardData returns an HBITMAP/HMETAFILE..., not
+# a global-memory block — they cannot be copied byte-for-byte (skipped, reported).
+_CF_HANDLE_FORMATS = {2, 3, 9, 14, 0x0080, 0x0082, 0x0083, 0x008E}
+
+
+def clipboard_snapshot():
+    """Snapshot ALL global-memory clipboard formats (text, CF_HDROP files, DIB,
+    HTML …) -> (formats: {cf: bytes}, skipped: [cf]); None when it cannot open.
+
+    A paste must not silently destroy an image/files/Word clipboard: the old
+    code saved only text."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalSize.restype = ctypes.c_size_t
+    k32.GlobalSize.argtypes = [wintypes.HGLOBAL]
+    u32.GetClipboardData.restype = wintypes.HANDLE
+    u32.GetClipboardData.argtypes = [wintypes.UINT]
+    u32.EnumClipboardFormats.restype = wintypes.UINT
+    u32.EnumClipboardFormats.argtypes = [wintypes.UINT]
+
+    if not _open_clipboard(u32):
+        return None
+    data, skipped = {}, []
+    try:
+        cf = 0
+        while True:
+            cf = u32.EnumClipboardFormats(cf)
+            if not cf:
+                break
+            if cf in _CF_HANDLE_FORMATS:
+                skipped.append(cf)
+                continue
+            h = u32.GetClipboardData(cf)
+            if not h:
+                continue
+            size = k32.GlobalSize(wintypes.HGLOBAL(h))
+            if not size:
+                continue
+            ptr = k32.GlobalLock(wintypes.HGLOBAL(h))
+            if not ptr:
+                continue
+            try:
+                data[cf] = ctypes.string_at(ptr, size)
+            finally:
+                k32.GlobalUnlock(wintypes.HGLOBAL(h))
+    except Exception:
+        pass
+    finally:
+        u32.CloseClipboard()
+    if skipped:
+        log.info(f"Clipboard holds GDI-handle formats {skipped}: they cannot be snapshotted")
+    return data, skipped
+
+
+def clipboard_restore_snapshot(snap):
+    """Put a clipboard_snapshot() back (EmptyClipboard + SetClipboardData per
+    format). True = everything restored, False = some format failed."""
+    if sys.platform != "win32" or not snap:
+        return False
+    data = snap[0] if isinstance(snap, tuple) else snap
+    if not data:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.GlobalAlloc.restype = wintypes.HGLOBAL
+    k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalFree.restype = wintypes.HGLOBAL
+    k32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    u32.SetClipboardData.restype = wintypes.HANDLE
+    u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+
+    if not _open_clipboard(u32):
+        return False
+    try:
+        u32.EmptyClipboard()
+        all_ok = True
+        for cf, payload in data.items():
+            h = k32.GlobalAlloc(0x0002, len(payload))          # GMEM_MOVEABLE
+            if not h:
+                all_ok = False
+                continue
+            p = k32.GlobalLock(h)
+            if not p:
+                k32.GlobalFree(h)
+                all_ok = False
+                continue
+            ctypes.memmove(p, payload, len(payload))
+            k32.GlobalUnlock(h)
+            if not u32.SetClipboardData(cf, h):
+                k32.GlobalFree(h)      # ownership was not transferred
+                all_ok = False
+        return all_ok
+    finally:
+        u32.CloseClipboard()
 
 
 def clipboard_set_text(text, lcid=None):
@@ -1171,6 +1358,8 @@ def clipboard_set_text(text, lcid=None):
     k32.GlobalLock.restype = wintypes.LPVOID
     k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
     k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalFree.restype = wintypes.HGLOBAL
+    k32.GlobalFree.argtypes = [wintypes.HGLOBAL]
     u32.SetClipboardData.restype = wintypes.HANDLE
     u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
 
@@ -1179,6 +1368,9 @@ def clipboard_set_text(text, lcid=None):
     if not h_text:
         return False
     dst = k32.GlobalLock(h_text)
+    if not dst:            # GlobalLock can return NULL (out of memory)
+        k32.GlobalFree(h_text)
+        return False
     ctypes.memmove(dst, payload, len(payload))
     k32.GlobalUnlock(h_text)
 
@@ -1187,16 +1379,25 @@ def clipboard_set_text(text, lcid=None):
         h_loc = k32.GlobalAlloc(GMEM_MOVEABLE, ctypes.sizeof(wintypes.DWORD))
         if h_loc:
             dst = k32.GlobalLock(h_loc)
-            ctypes.cast(dst, ctypes.POINTER(wintypes.DWORD))[0] = lcid
-            k32.GlobalUnlock(h_loc)
+            if dst:
+                ctypes.cast(dst, ctypes.POINTER(wintypes.DWORD))[0] = lcid
+                k32.GlobalUnlock(h_loc)
+            else:
+                k32.GlobalFree(h_loc)
+                h_loc = None
 
     if not _open_clipboard(u32):
+        k32.GlobalFree(h_text)        # ownership never passed to Windows
+        if h_loc:
+            k32.GlobalFree(h_loc)
         return False
     try:
         u32.EmptyClipboard()
         ok = bool(u32.SetClipboardData(CF_UNICODETEXT, h_text))
-        if h_loc:
-            u32.SetClipboardData(CF_LOCALE, h_loc)
+        if not ok:
+            k32.GlobalFree(h_text)    # ownership was NOT transferred -> free it
+        if h_loc and not u32.SetClipboardData(CF_LOCALE, h_loc):
+            k32.GlobalFree(h_loc)
         return ok
     finally:
         u32.CloseClipboard()
@@ -1268,6 +1469,8 @@ def clipboard_set_rich(text, lcid=None, fmt="auto"):
     k32.GlobalLock.restype = wintypes.LPVOID
     k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
     k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalFree.restype = wintypes.HGLOBAL
+    k32.GlobalFree.argtypes = [wintypes.HGLOBAL]
     u32.SetClipboardData.restype = wintypes.HANDLE
     u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
     u32.RegisterClipboardFormatW.restype = wintypes.UINT
@@ -1280,6 +1483,9 @@ def clipboard_set_rich(text, lcid=None, fmt="auto"):
         if not h:
             return None
         dst = k32.GlobalLock(h)
+        if not dst:
+            k32.GlobalFree(h)
+            return None
         ctypes.memmove(dst, payload, len(payload))
         k32.GlobalUnlock(h)
         return h
@@ -1290,15 +1496,21 @@ def clipboard_set_rich(text, lcid=None, fmt="auto"):
     h_loc = _alloc(lcid.to_bytes(4, "little")) if lcid else None
 
     if not _open_clipboard(u32):
+        for _h in (h_text, h_html, h_loc):        # not handed to Windows -> free
+            if _h:
+                k32.GlobalFree(_h)
         return False
     try:
         u32.EmptyClipboard()
         ok = bool(h_text) and bool(u32.SetClipboardData(CF_UNICODETEXT, h_text))
+        if not ok and h_text:
+            k32.GlobalFree(h_text)
         if h_html:
             cf_html = u32.RegisterClipboardFormatW("HTML Format")
-            u32.SetClipboardData(cf_html, h_html)
-        if h_loc:
-            u32.SetClipboardData(CF_LOCALE, h_loc)
+            if not u32.SetClipboardData(cf_html, h_html):
+                k32.GlobalFree(h_html)
+        if h_loc and not u32.SetClipboardData(CF_LOCALE, h_loc):
+            k32.GlobalFree(h_loc)
         return ok
     finally:
         u32.CloseClipboard()
@@ -3585,25 +3797,50 @@ def main():
         except Exception as e:
             return f"<unknown: {e}>"
 
-    def paste_text(text, expect_hwnd=None):
-        """Paste text at the cursor position. Saves/restores the clipboard.
+    paste_q = queue.Queue()
 
-        The keys are sent from a WORKER thread, never from the hotkey callback:
-        the `keyboard` library dispatches its own hook on that thread, so a
+    def _paste_worker():
+        # ONE serialized paste handler: the F9 result, F8 history and the tray
+        # history all go through here — a second paste waits until the first
+        # clipboard restore has finished (before: overlapping paste_text() calls
+        # fought over the clipboard, and a restore could wipe what the user
+        # copied in the meantime).
+        while True:
+            _text, _expect = paste_q.get()
+            try:
+                _do_paste(_text, _expect)
+            except Exception:
+                log.exception("Paste failed")
+            finally:
+                paste_q.task_done()
+
+    def paste_text(text, expect_hwnd=None):
+        """Queue the text for the single paste worker (never blocks the caller)."""
+        paste_q.put((text, expect_hwnd))
+
+    def _restore_clipboard(snap):
+        if snap is None:
+            log.warning("Clipboard not restored (snapshot unavailable) — dictated text stays.")
+            return False
+        ok = clipboard_restore_snapshot(snap)
+        if ok:
+            log.info("Clipboard restored.")
+        else:
+            log.warning("Clipboard restore FAILED — some previous content may be lost.")
+        return ok
+
+    def _do_paste(text, expect_hwnd=None):
+        """Paste text at the cursor position. Saves/restores the WHOLE clipboard.
+
+        Runs in the paste worker thread, never in the hotkey callback: the
+        `keyboard` library dispatches its own hook on that thread, so a
         synthetic Ctrl+V sent from inside the callback is dropped — the text
         reached the clipboard but never the target window.
         """
         import pyperclip
 
         log.info(f"Paste target: {_foreground_info()}")
-        saved = None
-        try:
-            saved = clipboard_get_text()
-            if saved is None:
-                saved = pyperclip.paste()
-        except Exception as e:
-            log.warning(f"Clipboard read failed (non-text data?) — will not restore: {e}")
-
+        snap = clipboard_snapshot()   # EVERY global-memory format, not just text
         lcid = paste_lcid()
         copied = False
         how = "none"
@@ -3632,57 +3869,50 @@ def main():
                       f"(got {0 if got is None else len(got)} chars, want {len(text)})")
             play_beep(220, 0.25)
             set_tray(False, "Clipboard busy")
+            if snap is not None and copied:
+                _restore_clipboard(snap)   # put the user's clipboard back if ours landed
             return
+        seq_ours = clipboard_seq()
         log.info(f"paste: via {how} (format={PASTE_FORMAT}), {len(text)} chars, lcid={lcid}")
         time.sleep(0.05)
 
-        def _send_and_restore():
-            if expect_hwnd and _foreground_hwnd() != expect_hwnd:
-                # The user switched windows while the model was working: never
-                # paste into a foreign window (a chat, a bank form...). The text
-                # stays in history (F8) and the old clipboard comes back.
-                log.warning(f"Paste skipped: foreground window changed (expected {expect_hwnd}, "
-                            f"now {_foreground_hwnd()})")
-                if saved is not None:
-                    try:
-                        clipboard_set_text(saved)
-                    except Exception:
-                        pass
-                _notify(T("Текст не вставлен: окно сменилось. Текст в истории — {K}.").format(
-                    K=HISTORY_KEY.upper()))
-                return
-            try:
-                keyboard.press("ctrl")
-                time.sleep(0.03)
-                keyboard.press("v")
-                time.sleep(0.03)
-                keyboard.release("v")
-                time.sleep(0.02)
-                keyboard.release("ctrl")
-                log.info("Ctrl+V sent (worker thread).")
-            except Exception as e:
-                log.error(f"keyboard Ctrl+V failed: {e}")
-                try:
-                    import pyautogui
-                    pyautogui.hotkey("ctrl", "v")
-                    log.info("pyautogui Ctrl+V sent.")
-                except Exception as e2:
-                    log.error(f"pyautogui fallback failed: {e2}")
+        if expect_hwnd and _foreground_hwnd() != expect_hwnd:
+            # The user switched windows while the model was working: never
+            # paste into a foreign window (a chat, a bank form...). The text
+            # stays in history (F8) and the old clipboard comes back.
+            log.warning(f"Paste skipped: foreground window changed (expected {expect_hwnd}, "
+                        f"now {_foreground_hwnd()})")
+            if clipboard_seq() == seq_ours:
+                _restore_clipboard(snap)
+            _notify(T("Текст не вставлен: окно сменилось. Текст в истории — {K}.").format(
+                K=HISTORY_KEY.upper()))
+            return
 
-            time.sleep(0.7)
+        try:
+            keyboard.press("ctrl")
+            time.sleep(0.03)
+            keyboard.press("v")
+            time.sleep(0.03)
+            keyboard.release("v")
+            time.sleep(0.02)
+            keyboard.release("ctrl")
+            log.info("Ctrl+V sent (worker thread).")
+        except Exception as e:
+            log.error(f"keyboard Ctrl+V failed: {e}")
             try:
-                if saved is None:
-                    log.warning("Clipboard not restored (previous content unreadable) — dictated text stays in the clipboard.")
-                else:
-                    try:
-                        clipboard_set_text(saved)
-                    except Exception:
-                        pyperclip.copy(saved)
-                    log.info("Clipboard restored.")
-            except Exception as e:
-                log.warning(f"Clipboard restore failed: {e}")
+                import pyautogui
+                pyautogui.hotkey("ctrl", "v")
+                log.info("pyautogui Ctrl+V sent.")
+            except Exception as e2:
+                log.error(f"pyautogui fallback failed: {e2}")
 
-        threading.Thread(target=_send_and_restore, daemon=True).start()
+        time.sleep(0.7)
+        # Restore only if the clipboard is still OURS: the user may have copied
+        # something new meanwhile — that must never be overwritten.
+        if clipboard_seq() != seq_ours:
+            log.info("Clipboard changed by another app — not restoring.")
+            return
+        _restore_clipboard(snap)
 
     # ── Hotkey handlers ─────────────────────────────────────
     def on_press(event):
@@ -3791,6 +4021,7 @@ def main():
         threading.Thread(target=_run_overlay, daemon=True).start()
 
     threading.Thread(target=_transcribe_pump, daemon=True).start()
+    threading.Thread(target=_paste_worker, daemon=True).start()
 
     # ── Mic opens on demand ─────────────────────────────────
     # Do NOT keep a stream open at startup: WDM-KS capture is exclusive and an

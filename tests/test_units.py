@@ -654,6 +654,57 @@ def test_transcribe_jobs_own_their_audio():
     assert 'def _transcribe_pump' in src
 
 
+def test_clipboard_snapshot_restores_all_formats():
+    if sys.platform != "win32":
+        print("  (skipped: win32 only)")
+        return
+    orig = vb.clipboard_snapshot()
+    try:
+        assert vb.clipboard_set_rich("Буфер-тест", 0x0419, "auto")
+        snap = vb.clipboard_snapshot()
+        assert snap is not None
+        data, _skipped = snap
+        assert 13 in data and 16 in data          # CF_UNICODETEXT + CF_LOCALE
+        assert vb.clipboard_set_text("другое")
+        assert vb.clipboard_get_text() == "другое"
+        assert vb.clipboard_restore_snapshot(snap)
+        assert vb.clipboard_get_text() == "Буфер-тест"
+    finally:
+        if orig is not None:
+            vb.clipboard_restore_snapshot(orig)
+
+
+def test_clipboard_seq_changes_on_set():
+    if sys.platform != "win32":
+        print("  (skipped: win32 only)")
+        return
+    saved = vb.clipboard_snapshot()
+    try:
+        s0 = vb.clipboard_seq()
+        assert vb.clipboard_set_text("seq-test")
+        s1 = vb.clipboard_seq()
+        assert s1 != s0
+    finally:
+        if saved is not None:
+            vb.clipboard_restore_snapshot(saved)
+
+
+def test_clipboard_owner_hwnd_exists():
+    if sys.platform != "win32":
+        print("  (skipped: win32 only)")
+        return
+    assert vb._clipboard_owner_hwnd()
+
+
+def test_paste_goes_through_one_serialized_worker():
+    import inspect
+    src = inspect.getsource(vb.main)
+    assert "paste_q = queue.Queue()" in src
+    assert "def _paste_worker" in src
+    assert "def _do_paste" in src
+    assert "clipboard_seq()" in src
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
