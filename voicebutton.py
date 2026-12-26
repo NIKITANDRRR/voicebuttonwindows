@@ -2116,16 +2116,19 @@ def show_model_chooser():
 
 
 def is_model_cached(model_size):
-    """Check if the Whisper model is already downloaded."""
-    cache_dir = Path.home() / ".cache" / "huggingface" / "hub"
-    if not cache_dir.exists():
-        return False
+    """Check if the Whisper model is already downloaded (H27: honours MODEL_CACHE_DIR)."""
+    roots = [Path.home() / ".cache" / "huggingface" / "hub"]
+    if MODEL_CACHE_DIR:
+        roots.insert(0, Path(MODEL_CACHE_DIR))
     pattern = f"faster-whisper-{model_size}"
-    for d in cache_dir.iterdir():
-        if pattern in d.name.lower():
-            # Verify actual model files exist (not just a partial download)
-            if list(d.rglob("model.bin")) or list(d.rglob("*.safetensors")):
-                return True
+    for cache_dir in roots:
+        if not cache_dir.exists():
+            continue
+        for d in cache_dir.iterdir():
+            if pattern in d.name.lower():
+                # Verify actual model files exist (not just a partial download)
+                if list(d.rglob("model.bin")) or list(d.rglob("*.safetensors")):
+                    return True
     return False
 
 
@@ -2313,6 +2316,9 @@ def gigaam_dir(model_name):
 
 
 def _dir_has_gigaam(path, patterns):
+    """All model files present, non-empty; if our manifest is there, every listed
+    file must match its recorded size (H27: a truncated file with the right name
+    used to count as a ready cache)."""
     try:
         names = os.listdir(path)
     except Exception:
@@ -2320,7 +2326,25 @@ def _dir_has_gigaam(path, patterns):
     if "config.json" not in names:
         return False
     import fnmatch
-    return all(any(fnmatch.fnmatch(n, pat) for n in names) for pat in patterns)
+    if not all(any(fnmatch.fnmatch(n, pat) for n in names) for pat in patterns):
+        return False
+    matched = [n for n in names if any(fnmatch.fnmatch(n, pat) for pat in patterns)] + ["config.json"]
+    try:
+        if any(os.path.getsize(os.path.join(path, n)) <= 0 for n in matched):
+            return False
+    except OSError:
+        return False
+    mf = os.path.join(path, "voicebutton-manifest.json")
+    if os.path.isfile(mf):
+        try:
+            with open(mf, encoding="utf-8") as f:
+                man = json.load(f)
+            for fname, size in man.get("files", {}).items():
+                if os.path.getsize(os.path.join(path, fname)) != int(size):
+                    return False
+        except Exception:
+            return False
+    return True
 
 
 def _find_gigaam_local(model_name):
@@ -2379,7 +2403,17 @@ def _download_gigaam_files(model_name, target_dir, progress_cb):
     import urllib.request
 
     repo_id, patterns = _gigaam_spec(model_name)
-    tree_url = f"https://huggingface.co/api/models/{repo_id}/tree/main?recursive=true"
+    # H27: pin the revision — the file tree and the files themselves must come
+    # from ONE commit; `main` can move between the two requests.
+    rev = "main"
+    try:
+        with _urlopen(urllib.request.Request(f"https://huggingface.co/api/models/{repo_id}",
+                                             headers={"User-Agent": "VoiceButton/1.0"}),
+                      timeout=20) as r:
+            rev = json.loads(r.read().decode("utf-8")).get("sha") or "main"
+    except Exception as e:
+        log.warning(f"Could not read the {repo_id} revision, using main: {e}")
+    tree_url = f"https://huggingface.co/api/models/{repo_id}/tree/{rev}?recursive=true"
     progress_cb({"phase": "meta", "done": 0, "total": 0})
     with _urlopen(urllib.request.Request(tree_url, headers={"User-Agent": "VoiceButton/1.0"}),
                   timeout=20) as r:
@@ -2409,7 +2443,7 @@ def _download_gigaam_files(model_name, target_dir, progress_cb):
         have = os.path.getsize(part) if os.path.isfile(part) else 0
         if have > size:
             have = 0
-        url = f"https://huggingface.co/{repo_id}/resolve/main/{urllib.parse.quote(path)}"
+        url = f"https://huggingface.co/{repo_id}/resolve/{rev}/{urllib.parse.quote(path)}"
         headers = {"User-Agent": "VoiceButton/1.0"}
         if have:
             headers["Range"] = f"bytes={have}-"
@@ -2450,6 +2484,17 @@ def _download_gigaam_files(model_name, target_dir, progress_cb):
         completed += size
         progress_cb({"phase": "download", "done": completed, "total": total,
                      "file": path, "file_i": idx + 1, "files_n": len(wanted)})
+    # H27: a manifest with the pinned revision and every file size — the next
+    # start verifies the cache against it instead of trusting file names.
+    try:
+        man = {"repo": repo_id, "revision": rev,
+               "files": {p: int(sz) for p, sz in wanted}}
+        mf = os.path.join(target_dir, "voicebutton-manifest.json")
+        with open(mf + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(man, f, ensure_ascii=False)
+        os.replace(mf + ".tmp", mf)
+    except Exception as e:
+        log.warning(f"Could not write the model manifest: {e}")
 
 
 @_tk_cleanup
@@ -4484,7 +4529,9 @@ def main():
 
     # ── Tray menu ───────────────────────────────────────────
     # Find model cache path for info display
-    cache_display = MODEL_CACHE_DIR or str(Path.home() / ".cache" / "huggingface" / "hub")
+    cache_display = MODEL_CACHE_DIR or (
+        f"{Path.home() / '.cache' / 'voicebutton'}; "
+        f"{Path.home() / '.cache' / 'huggingface' / 'hub'}")   # H27: the real folders, not just HF
 
     def _drain_queues(timeout_s=3.0):
         """H22: paste and transcription run in daemon threads — give an in-flight

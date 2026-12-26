@@ -860,6 +860,45 @@ def test_log_level_and_dictation_event_for_the_gate():
     assert "frames_ok" in gate and "dictation frames=" in gate
 
 
+def test_dir_has_gigaam_size_and_manifest():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d)
+        (p / "config.json").write_text("{}")
+        (p / "model.onnx").write_bytes(b"1234")
+        assert vb._dir_has_gigaam(d, ["*.onnx"]) is True
+        (p / "model.onnx").write_bytes(b"")           # truncated file, right name
+        assert vb._dir_has_gigaam(d, ["*.onnx"]) is False
+        (p / "model.onnx").write_bytes(b"1234")
+        (p / "voicebutton-manifest.json").write_text('{"files": {"model.onnx": 99}}')
+        assert vb._dir_has_gigaam(d, ["*.onnx"]) is False
+        (p / "voicebutton-manifest.json").write_text('{"files": {"model.onnx": 4}}')
+        assert vb._dir_has_gigaam(d, ["*.onnx"]) is True
+
+
+def test_is_model_cached_honours_model_cache_dir():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        sub = Path(d) / "models--Systran--faster-whisper-tiny"
+        (sub / "snapshots" / "x").mkdir(parents=True)
+        (sub / "snapshots" / "x" / "model.bin").write_bytes(b"x")
+        saved = vb.MODEL_CACHE_DIR
+        try:
+            vb.MODEL_CACHE_DIR = d
+            assert vb.is_model_cached("tiny") is True
+            assert vb.is_model_cached("no-such-size-xyz") is False
+        finally:
+            vb.MODEL_CACHE_DIR = saved
+
+
+def test_gigaam_download_pins_revision_and_writes_manifest():
+    import inspect
+    src = inspect.getsource(vb._download_gigaam_files)
+    assert "/tree/{rev}?recursive=true" in src
+    assert "/resolve/{rev}/" in src
+    assert "voicebutton-manifest.json" in src
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
