@@ -932,6 +932,26 @@ def test_buildcfg_module_overrides_variant_values():
         assert out == "tiny gigaam True 9.9.9-lite True", out
 
 
+def test_bundle_version_check_and_release_sha256():
+    import sys as _sys
+    import hashlib
+    import tempfile
+    root = Path(__file__).resolve().parent.parent
+    vb_src = (root / "scripts" / "verify_bundle.py").read_text(encoding="utf-8")
+    assert '"onnxruntime.dll"' in vb_src
+    assert "_expected_ort_version" in vb_src
+    rp_src = (root / "scripts" / "release_publish.py").read_text(encoding="utf-8")
+    assert "sha256_file" in rp_src and "SHA256SUMS" in rp_src
+    scripts = str(root / "scripts")
+    if scripts not in _sys.path:
+        _sys.path.insert(0, scripts)
+    import release_publish as rp
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "a.bin"
+        p.write_bytes(b"hello")
+        assert rp.sha256_file(str(p)) == hashlib.sha256(b"hello").hexdigest()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

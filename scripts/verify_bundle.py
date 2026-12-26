@@ -24,6 +24,7 @@ import sys
 from PyInstaller.archive.readers import CArchiveReader
 
 ALWAYS = [
+    "onnxruntime.dll",        # ORT core (H29: it was missing from this list)
     "onnxruntime_pybind11_state.pyd",
     "onnxruntime_providers_shared.dll",
     "silero_vad_v6.onnx",     # Silero VAD: our own ORT session (GigaAM speech_spans) + Whisper's vad_filter
@@ -46,6 +47,14 @@ def _is_av(name):
     return p == "av" or p.startswith("av\\") or bool(re.match(r"av-[\d.]+\.dist-info", p))
 
 
+def _expected_ort_version():
+    try:
+        from importlib.metadata import version
+        return version("onnxruntime")
+    except Exception:
+        return None
+
+
 def verify(path):
     failed = False
     r = CArchiveReader(path)
@@ -65,6 +74,17 @@ def verify(path):
         hit = [x for x in names if a in x and b in x]
         print(f"  {a + ' ' + b:34s} {'OK' if hit else 'MISSING'}")
         failed |= not hit
+    # H29: the DLL's OWN version string must match the venv's onnxruntime — a
+    # stale PyInstaller cache shipped 1.26 once while requirements said 1.32
+    want = _expected_ort_version()
+    ort_names = [x for x in names if x.replace("\\", "/").rsplit("/", 1)[-1] == "onnxruntime.dll"]
+    if want and ort_names:
+        try:
+            okv = want.encode() in r.extract(ort_names[0])
+        except Exception:
+            okv = False
+        print(f"  {'onnxruntime.dll version':34s} {want + ' OK' if okv else 'MISMATCH (expected ' + want + ')'}")
+        failed |= not okv
     if is_cpu or is_lite:
         left = [x for x in names if any(c in x for c in CUDA) or "cudnn" in x.lower()]
         label = "(Lite build) CUDA DLLs absent" if is_lite else "(CPU build) CUDA DLLs absent"

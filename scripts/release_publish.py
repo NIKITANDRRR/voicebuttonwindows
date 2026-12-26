@@ -19,11 +19,13 @@ Run from WSL with python3 — no Windows python needed:
 The token comes from `git.exe credential fill` (Windows credential manager) at
 runtime — it is never stored, logged or printed.
 """
+import hashlib
 import http.client
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 from pathlib import Path
@@ -110,6 +112,14 @@ def list_assets(rel):
     return [(a["name"], a["size"], a["state"]) for a in rel.get("assets", [])]
 
 
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _asset_names(assets):
     for a in assets:
         path, _, name = a.partition("=")
@@ -161,6 +171,15 @@ def cmd_publish(tag, sha, title, notes_file, assets, prerelease=False):
     tok = token()
     with open(notes_file, encoding="utf-8") as f:
         notes = f.read().strip()
+    assets = list(assets)
+    # H29: SHA-256 of every asset goes into the release body AND a SHA256SUMS.txt
+    # asset; GitHub's own "digest" is checked after the upload when it is present.
+    sums = [(name, sha256_file(path), os.path.getsize(path)) for path, name in _asset_names(assets)]
+    notes += "\n\nSHA-256:\n" + "\n".join(f"{h}  {n}" for n, h, _ in sums)
+    man = os.path.join(tempfile.gettempdir(), "SHA256SUMS.txt")
+    with open(man, "w", encoding="utf-8") as f:
+        f.write("".join(f"{h}  {n}\n" for n, h, _ in sums))
+    assets.append(man)
     ensure_tag(tag, sha, tok)
     st, rel = call("POST", API, f"/repos/{OWNER_REPO}/releases", tok, body={
         "tag_name": tag, "target_commitish": sha, "name": title, "body": notes,
@@ -176,12 +195,17 @@ def cmd_publish(tag, sha, title, notes_file, assets, prerelease=False):
     ok = True
     for path, name in _asset_names(assets):
         local = os.path.getsize(path)
+        want = sha256_file(path)
         hit = [x for x in rel2.get("assets", []) if x["name"] == name]
-        if len(hit) == 1 and hit[0]["size"] == local and hit[0]["state"] == "uploaded":
-            print(f"  verified {name}: {local} B", flush=True)
+        digest = hit[0].get("digest") if len(hit) == 1 else None
+        digest_ok = (not digest) or str(digest).lower() == "sha256:" + want
+        if (len(hit) == 1 and hit[0]["size"] == local and hit[0]["state"] == "uploaded"
+                and digest_ok):
+            print(f"  verified {name}: {local} B sha256={want[:16]}…", flush=True)
         else:
             ok = False
-            print(f"  VERIFY FAIL {name}: remote={[(x['size'], x['state']) for x in hit]} local={local}", flush=True)
+            print(f"  VERIFY FAIL {name}: remote={[(x['size'], x['state'], x.get('digest')) for x in hit]} "
+                  f"local={local} sha256={want[:16]}…", flush=True)
     if not ok:
         raise SystemExit("assets do not match the local files - release left as DRAFT")
     st, rel3 = call("PATCH", API, f"/repos/{OWNER_REPO}/releases/{rid}", tok, body={"draft": False})
