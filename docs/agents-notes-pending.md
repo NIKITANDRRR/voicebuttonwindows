@@ -178,6 +178,12 @@ NOT merged into `features/longform`. Behaviour changes worth knowing:
   `q_mic`); writer threads (`_meeting_writer`, `_pump`) write the files; stop = sentinel None +
   join + close; write errors -> `meeting["error"]` / `online["error"]` + balloon; callback
   `status` is logged (throttled 30 s).
+- Hotkeys (H13): single-key toggles (continuous/history/meeting/online/help) are wrapped
+  `once=True` in `_bind` (auto-repeat cannot toggle); `bind_combo_hotkey` normalises
+  "left ctrl"/"right shift"/"alt gr"; a single-key hotkey is skipped while a combo with the same
+  main key is held; WAV names are unique via `_open_new_wav` ('xb') and the extra file handle is
+  closed together with `wf` (`meeting["wav_fh"]`, `online["lb_fh"/"mic_fh"]`); the hotkeys dialog
+  refuses while a recording is active.
 - `paste_text(text, expect_hwnd=)`: the window focused at release (`paste_target["hwnd"]`) is
   checked before Ctrl+V; on mismatch the paste is skipped, the text stays in history (F8) and a
   balloon shows.
