@@ -715,6 +715,26 @@ def load_audio(path):
     return decode_audio(p, sampling_rate=SAMPLE_RATE), SAMPLE_RATE
 
 
+def _free_output_path(path):
+    """Never clobber a file the user already has: name.txt -> name (2).txt ..."""
+    p = Path(path)
+    if not p.exists():
+        return p
+    for n in range(2, 1000):
+        cand = p.with_name(f"{p.stem} ({n}){p.suffix}")
+        if not cand.exists():
+            return cand
+    raise FileExistsError(str(p))
+
+
+def _write_text_atomic(path, text):
+    """Sibling .tmp + os.replace: a crash/interrupt never leaves a half-written file."""
+    p = Path(path)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, p)
+
+
 MEETING_DIR_FALLBACK = None   # set once when Windows refuses writes to MEETING_DIR
 
 
@@ -947,8 +967,11 @@ def _transcribe_window(engine):
                     queue.append(("err", p, str(e)))
                     continue
                 target = Path(p).with_suffix(".txt")
+                if target.resolve() == Path(p).resolve():
+                    target = target.with_name(target.stem + "-transcript.txt")
+                target = _free_output_path(target)
                 try:
-                    target.write_text(res["text"], encoding="utf-8")
+                    _write_text_atomic(target, res["text"])
                     queue.append(("text", p, res["text"], str(target)))
                 except Exception as e:
                     queue.append(("err", p, str(e)))
@@ -4163,7 +4186,7 @@ if __name__ == "__main__":
             del _args[_i:_i + 2]
         _files = [a for a in _args if not a.startswith("--")]
         if not _files:
-            print("Usage: voicebutton.exe --transcribe <file...> [--out <file>]")
+            print("Usage: voicebutton.exe --transcribe <file...> [--out <file|folder>]")
             sys.exit(2)
         _eng, _dev = _build_engine()
         _eng.warmup()
@@ -4177,12 +4200,25 @@ if __name__ == "__main__":
                 print(f"{_p}: ERROR {_e}")
                 _ok = False
                 continue
-            _target = Path(_out) if _out else _p.with_suffix(".txt")
-            _target.write_text(_res["text"], encoding="utf-8")
-            _js = Path(_out).with_suffix(".json") if _out else _p.with_suffix(".json")
-            _js.write_text(json.dumps({"file": str(_p), "text": _res["text"],
-                                       "segments": _res["segments"]},
-                                      ensure_ascii=False, indent=1), encoding="utf-8")
+            if _out:
+                if len(_files) > 1:
+                    _odir = Path(_out)
+                    _odir.mkdir(parents=True, exist_ok=True)
+                    _target = _odir / _p.name
+                else:
+                    _target = Path(_out)
+            else:
+                _target = _p.with_suffix(".txt")
+            if _target.suffix.lower() != ".txt":
+                _target = _target.with_suffix(".txt")
+            if _target.resolve() == _p.resolve():
+                _target = _target.with_name(_target.stem + "-transcript.txt")
+            _target = _free_output_path(_target)
+            _write_text_atomic(_target, _res["text"])
+            _js = _target.with_suffix(".json")
+            _write_text_atomic(_js, json.dumps({"file": str(_p), "text": _res["text"],
+                                                "segments": _res["segments"]},
+                                               ensure_ascii=False, indent=1))
             print(f"{_p} -> {_target} ({len(_res['text'])} chars, {len(_res['segments'])} segments)")
         sys.exit(0 if _ok else 1)
     # A tray-less crash used to be invisible — the app just vanished (pythonw

@@ -508,6 +508,22 @@ def test_tk_cleanup_collects_after_the_window_function_returns():
 
 
 
+def test_free_output_path_never_clobbers():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        t = d / "meeting.txt"
+        assert vb._free_output_path(t) == t
+        t.write_text("старое", encoding="utf-8")
+        f2 = vb._free_output_path(t)
+        assert f2 == d / "meeting (2).txt"
+        f2.write_text("x", encoding="utf-8")
+        assert vb._free_output_path(t) == d / "meeting (3).txt"
+        vb._write_text_atomic(t, "новое")
+        assert t.read_text(encoding="utf-8") == "новое"
+        assert not (d / "meeting.txt.tmp").exists()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
