@@ -182,6 +182,16 @@ NOT merged into `features/longform`. Behaviour changes worth knowing:
 - Exit (H22): `on_exit` sets `ctl["shutting"]=True`, drains `paste_q`/`_transcribe_q` (≤3 s)
   before unhook; `_restart_app` passes `VOICEBUTTON_PARENT_PID`, main waits in `_wait_for_parent_exit()`
   before `acquire_single_instance_lock()`.
+- Stage 3: H20 `warm_engine_with_fallback()` (load+warmup; CUDA warmup failure → CPU retry; CPU build
+  ignores device=cuda); H21 log lines are `%(asctime)s %(levelname)s %(message)s` and
+  `stop_and_transcribe` writes `[event] dictation frames=N rate=R` — release_gate live step requires
+  frames>0; H27 `voicebutton-manifest.json` (sizes + revision) in the GigaAM cache, download pinned to
+  the repo sha (`/tree/{rev}`, `/resolve/{rev}/`), `is_model_cached` honours MODEL_CACHE_DIR,
+  cache_display lists both ~/.cache/voicebutton and the HF hub; H28 `build_releases.py` writes the
+  git-ignored `voicebutton_buildcfg.py` (voicebutton.py never patched; gate checks it is removed);
+  H29 verify_bundle requires onnxruntime.dll + matches its version string, release_publish puts
+  SHA-256 in the body and a SHA256SUMS.txt asset; H31 `match_terms` (whole words, no nesting),
+  README terms 3/3; H32 requirements.lock.
 - Clipboard (H1+H16): ONE serialized paste worker (`paste_q` / `_paste_worker` / `_do_paste`);
   full-format snapshot (`clipboard_snapshot` / `clipboard_restore_snapshot`) restored only while
   `clipboard_seq()` is still ours; owner HWND `_clipboard_owner_hwnd()` for OpenClipboard
