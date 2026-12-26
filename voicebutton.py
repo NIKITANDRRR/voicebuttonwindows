@@ -17,6 +17,7 @@ import json
 import time
 import subprocess
 import threading
+import queue
 import logging
 import gc
 import tempfile
@@ -2675,7 +2676,9 @@ def main():
         block = indata[:, 0]
         overlay["level"] = float(np.sqrt(np.mean(block ** 2)))
         if recording["active"]:
-            recording["frames"].append(indata.copy())
+            with recording["lock"]:
+                if recording["active"]:
+                    recording["frames"].append(indata.copy())
         if meeting["active"]:
             if meeting["wav"] is not None:
                 try:
@@ -2953,8 +2956,9 @@ def main():
             set_tray(False, T("Микрофон не найден"))
         return False
     def start_recording():
-        recording["active"] = True
-        recording["frames"] = []
+        with recording["lock"]:
+            recording["active"] = True
+            recording["frames"] = []
         overlay["visible"] = True
         play_beep(880, 0.10, "start")
         set_tray(True, T("Идёт запись…"))
@@ -2962,7 +2966,11 @@ def main():
 
     def stop_and_transcribe():
         paste_target["hwnd"] = _foreground_hwnd()   # the window the text is meant for
-        recording["active"] = False
+        with recording["lock"]:
+            recording["active"] = False
+            frames = recording["frames"]     # detach: this audio belongs to this job
+            recording["frames"] = []
+            rate = int(mic_state.get("rate", SAMPLE_RATE))
         overlay["visible"] = False
         play_beep(440, 0.15, "stop")
         if not meeting["active"]:
@@ -2974,18 +2982,16 @@ def main():
         # hook that blocks for seconds freezes ALL keyboard input and the
         # synthetic Ctrl+V gets lost/delayed — that is the "works every other
         # time, the text just stays in the clipboard" report.
-        threading.Thread(target=_transcribe_worker, daemon=True).start()
+        _transcribe_q.put((frames, rate))
 
-    def _transcribe_worker():
+    def _transcribe_worker(frames, rate):
         # An uncaught exception here only kills the worker, not the hook — but
         # a silent failure is worse, so log it with a traceback.
         try:
-            with recording["lock"]:
-                if not recording["frames"]:
-                    set_tray(False, T("Готов"))
-                    return
-                audio = np.concatenate(recording["frames"], axis=0)
-                recording["frames"] = []
+            if not frames:
+                set_tray(False, T("Готов"))
+                return
+            audio = np.concatenate(frames, axis=0)
 
             if audio.ndim > 1:
                 audio = audio.mean(axis=1)
@@ -2993,7 +2999,7 @@ def main():
 
             # Stream may have run at the device's native rate (44.1/48 kHz) —
             # bring it down to Whisper's 16 kHz before transcribing.
-            _rate = mic_state.get("rate", SAMPLE_RATE)
+            _rate = rate
             if _rate != SAMPLE_RATE and len(audio):
                 _before = len(audio)
                 audio = resample_to(audio, _rate, SAMPLE_RATE)
@@ -3039,6 +3045,21 @@ def main():
         except Exception:
             log.exception("Transcription failed — hotkeys kept alive")
             set_tray(False, T("Ошибка (см. журнал)"))
+
+    _transcribe_q = queue.Queue()
+
+    def _transcribe_pump():
+        # One FIFO worker: the next recording waits until the previous one is
+        # transcribed and pasted, so results keep their spoken order (a short
+        # later phrase cannot overtake a long earlier one).
+        while True:
+            _frames, _rate = _transcribe_q.get()
+            try:
+                _transcribe_worker(_frames, _rate)
+            except Exception:
+                log.exception("Transcribe pump failed")
+            finally:
+                _transcribe_q.task_done()
 
     def _notify(msg, title="VoiceButton"):
         # Balloon from the tray. The icon may be missing in a headless run.
@@ -3768,6 +3789,8 @@ def main():
 
     if OVERLAY_ENABLED:
         threading.Thread(target=_run_overlay, daemon=True).start()
+
+    threading.Thread(target=_transcribe_pump, daemon=True).start()
 
     # ── Mic opens on demand ─────────────────────────────────
     # Do NOT keep a stream open at startup: WDM-KS capture is exclusive and an

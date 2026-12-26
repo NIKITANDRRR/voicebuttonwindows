@@ -645,6 +645,15 @@ def test_config_file_bad_value_keeps_defaults():
             vb.CONFIG_FILE = saved
 
 
+def test_transcribe_jobs_own_their_audio():
+    import inspect
+    src = inspect.getsource(vb.main)
+    assert 'def _transcribe_worker(frames, rate):' in src
+    assert 'frames = recording["frames"]' in src
+    assert '_transcribe_q.put((frames, rate))' in src
+    assert 'def _transcribe_pump' in src
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
