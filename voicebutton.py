@@ -683,16 +683,51 @@ def _quiet_cut(audio, start, max_s):
     return max(best, start + int(SAMPLE_RATE * 0.5))
 
 
-def _split_span(audio, s, e, max_s):
-    """One VAD span -> pieces of at most max_s samples, cut at the quietest point."""
+def _split_span(audio, s, e, max_s, overlap=0):
+    """One VAD span -> pieces of at most max_s samples, cut at the quietest point.
+    overlap>0 starts the next piece that many samples earlier (H25: a word on the
+    cut is then seen whole by one of the two pieces; _dedupe_overlap drops the
+    repeated words when the texts are joined)."""
     out = []
     s, e = int(s), int(e)
     while e - s > max_s:
         cut = _quiet_cut(audio, s, max_s)
         out.append((s, cut))
-        s = cut
+        nxt = cut - int(overlap)
+        s = nxt if nxt > s else cut
     out.append((s, e))
     return out
+
+
+SPAN_OVERLAP = int(SAMPLE_RATE * 0.3)
+
+
+def _dedupe_overlap(prev, nxt, max_words=8):
+    """Drop words at the start of `nxt` that repeat the tail of `prev`
+    (overlapping pieces, H25). Case and punctuation are ignored for the compare."""
+    pw, nw = (prev or "").split(), (nxt or "").split()
+    if not pw or not nw:
+        return nxt
+
+    def _n(w):
+        return w.strip(".,;:!?…—-\"'«»()").lower()
+
+    for k in range(min(max_words, len(pw), len(nw)), 0, -1):
+        if [_n(w) for w in pw[-k:]] == [_n(w) for w in nw[:k]]:
+            return " ".join(nw[k:])
+    return nxt
+
+
+def transcribe_piece(engine, audio):
+    """A piece that ALREADY came out of the VAD (H25): engines with
+    transcribe_ready() skip their second VAD pass; others fall back to transcribe()."""
+    fn = getattr(engine, "transcribe_ready", None)
+    if fn is None:
+        return engine.transcribe(audio)
+    text = fn(audio) or ""
+    if getattr(engine, "kind", "") == "gigaam":
+        text = apply_term_fixes(text)
+    return text
 
 
 def transcribe_long(audio, sr, engine, progress=None):
@@ -707,15 +742,19 @@ def transcribe_long(audio, sr, engine, progress=None):
     max_s = int(SAMPLE_RATE * 28)
     pieces = []
     for s, e in spans:
-        pieces.extend(_split_span(audio, s, e, max_s))
+        pieces.extend(_split_span(audio, s, e, max_s, overlap=SPAN_OVERLAP))
     out_text, segs = [], []
     total = max(1, len(pieces))
+    prev = ""
     for i, (s, e) in enumerate(pieces):
         if progress:
             progress(i, total, f"{i + 1}/{total}")
-        text = (engine.transcribe(audio[s:e]) or "").strip()
+        text = (transcribe_piece(engine, audio[s:e]) or "").strip()
+        if text and prev:
+            text = _dedupe_overlap(prev, text)
         if text:
             out_text.append(text)
+            prev = text
             segs.append({"start": round(s / SAMPLE_RATE, 2),
                          "end": round(e / SAMPLE_RATE, 2), "text": text})
     if progress:
@@ -1112,6 +1151,18 @@ class WhisperEngine:
         )
         return " ".join(seg.text.strip() for seg in segments).strip()
 
+    def transcribe_ready(self, audio):
+        """A piece that already came out of the VAD (H25): vad_filter=False —
+        the second VAD pass is skipped (it only cost time and ate boundary speech)."""
+        segments, _ = self.model.transcribe(
+            audio,
+            language=LANGUAGE,
+            beam_size=BEAM_SIZE,
+            vad_filter=False,
+            initial_prompt=build_initial_prompt(),
+        )
+        return " ".join(seg.text.strip() for seg in segments).strip()
+
 
 class GigaAMEngine:
     """GigaAM via onnxruntime on CPU: Russian + English, punctuation built in."""
@@ -1128,16 +1179,23 @@ class GigaAMEngine:
     def warmup(self):
         self.model.recognize(np.zeros(SAMPLE_RATE, dtype=np.float32), sample_rate=SAMPLE_RATE)
 
+    def transcribe_ready(self, audio):
+        """One VAD-prepared speech piece (H25): no second speech_spans pass."""
+        return punctuate_pauses(self.model_ts.recognize(audio, sample_rate=SAMPLE_RATE))
+
     def transcribe(self, audio):
         # Long spans are hard-split at <= 28 s exactly like transcribe_long:
         # a 300 s single pass costs ~14 GB (docs/plans/2026-12-16-plan.md).
         max_s = int(SAMPLE_RATE * 28)
         parts = []
         for s, e in speech_spans(audio):
-            for a, b in _split_span(audio, s, e, max_s):
-                p = punctuate_pauses(self.model_ts.recognize(audio[a:b], sample_rate=SAMPLE_RATE))
+            for a, b in _split_span(audio, s, e, max_s, overlap=SPAN_OVERLAP):
+                p = self.transcribe_ready(audio[a:b])
                 if p:
-                    parts.append(p)
+                    if parts:
+                        p = _dedupe_overlap(parts[-1], p)
+                    if p:
+                        parts.append(p)
         return apply_term_fixes(_join_utterances(parts))
 
 

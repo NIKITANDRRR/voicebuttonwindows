@@ -952,6 +952,42 @@ def test_bundle_version_check_and_release_sha256():
         assert rp.sha256_file(str(p)) == hashlib.sha256(b"hello").hexdigest()
 
 
+def test_dedupe_overlap_and_split_span_overlap():
+    assert vb._dedupe_overlap("раз два три", "три четыре пять") == "четыре пять"
+    assert vb._dedupe_overlap("раз два", "три четыре") == "три четыре"
+    assert vb._dedupe_overlap("", "x") == "x"
+    rng = np.random.RandomState(0)
+    audio = (rng.randn(vb.SAMPLE_RATE * 60) * 0.01).astype(np.float32)
+    pieces = vb._split_span(audio, 0, len(audio), vb.SAMPLE_RATE * 28, overlap=vb.SPAN_OVERLAP)
+    assert all(b - a <= vb.SAMPLE_RATE * 28 for a, b in pieces)
+    assert all(pieces[i + 1][0] < pieces[i][1] for i in range(len(pieces) - 1))
+    assert pieces[-1][1] == len(audio)
+
+
+def test_transcribe_piece_prefers_ready():
+    calls = []
+
+    class Eng:
+        kind = "whisper"
+
+        def transcribe(self, a):
+            calls.append("full")
+            return "FULL"
+
+        def transcribe_ready(self, a):
+            calls.append("ready")
+            return "READY"
+
+    assert vb.transcribe_piece(Eng(), np.zeros(10, dtype=np.float32)) == "READY"
+    assert calls == ["ready"]
+
+    class Old:
+        def transcribe(self, a):
+            return "full"
+
+    assert vb.transcribe_piece(Old(), np.zeros(10, dtype=np.float32)) == "full"
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
