@@ -850,6 +850,16 @@ def test_match_terms_whole_word_no_nesting():
     assert match_terms(["ТЭО"], "ТЭОшка") == []
 
 
+def test_log_level_and_dictation_event_for_the_gate():
+    import inspect
+    src = inspect.getsource(vb)
+    assert "%(levelname)s %(message)s" in src
+    assert '"[event] dictation frames=' in src
+    root = Path(__file__).resolve().parent.parent
+    gate = (root / "scripts" / "release_gate.py").read_text(encoding="utf-8")
+    assert "frames_ok" in gate and "dictation frames=" in gate
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

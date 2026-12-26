@@ -18,7 +18,8 @@ Steps (every step runs; summary at the end; exit code 1 on any FAIL):
              (Lite must not have the extra features, the full build must have them,
              the beep master checkbox drives the two toggles)
   live       the tray app is stopped, the candidate runs for 35 s: process alive, "Ready" in
-             the log, no Traceback/ERROR, a real F9 press+release is seen by the hotkey hook;
+             the log, no Traceback/ERROR, a real F9 press+release is seen by the hotkey hook AND
+             the `[event] dictation frames=N` line proves audio frames arrived (N>0);
              the installed app is started again afterwards
 
 Report: %TEMP%\\voicebutton-gate.json and stdout.
@@ -243,10 +244,15 @@ def step_live(variants, staging):
             probe = log_lines()[mark2:]
             press = any("[hotkey] ptt-press" in ln for ln in probe)
             release = any("[hotkey] ptt-release" in ln for ln in probe)
+            # H21: a started+stopped dictation is not a working dictation — require
+            # the machine-readable event showing that audio frames actually arrived.
+            frames_n = [int(m.group(1)) for ln in probe
+                        for m in [re.search(r"\[event\] dictation frames=(\d+)", ln)] if m]
+            frames_ok = any(n > 0 for n in frames_n)
             probe_err = [ln for ln in probe if is_error(ln)]
-            ok = alive and ready and not errors and press and release and not probe_err
+            ok = alive and ready and not errors and press and release and frames_ok and not probe_err
             detail = (f"alive={alive} ready={ready} balloon={notice} errors={len(errors)} f9 press={press} "
-                      f"release={release} probe_errors={len(probe_err)}")
+                      f"release={release} frames={frames_n or 'none'} probe_errors={len(probe_err)}")
             if errors or probe_err:
                 detail += " :: " + (errors + probe_err)[0][:140]
             record("live", v, ok, detail)

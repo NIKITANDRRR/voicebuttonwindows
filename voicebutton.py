@@ -345,7 +345,9 @@ if LOG_FILE:
         backupCount=LOG_BACKUP_COUNT,
         encoding="utf-8",
     )
-    fh.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    # H21: the level must be in the line — the release gate (and a human reading
+    # the journal) could not tell an error from an info line without it.
+    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(fh)
 
 # ── External config file (voicebutton.ini) ───────────────
@@ -3287,6 +3289,7 @@ def main():
             recording["frames"] = []
             rate = int(mic_state.get("rate", SAMPLE_RATE))
         _transcribe_q.put((frames, rate))    # hand the audio over FIRST (H12)
+        log.info(f"[event] dictation frames={len(frames)} rate={rate}")   # H21: machine-readable
         overlay["visible"] = False
         try:
             play_beep(440, 0.15, "stop")
