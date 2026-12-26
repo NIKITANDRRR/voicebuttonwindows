@@ -147,6 +147,8 @@ _EN = {
         "Meeting recording error: the file may be incomplete ({e})",
     "Ошибка записи онлайн-встречи: файл может быть неполным ({e})":
         "Online meeting recording error: the file may be incomplete ({e})",
+    "Нельзя менять клавиши во время записи — остановите её сначала":
+        "Cannot change hotkeys during a recording — stop it first",
     "Страница релизов": "Releases page",
     "Папка расшифровок": "Transcripts folder",
     # hotkey dialog
@@ -758,6 +760,20 @@ def _write_text_atomic(path, text):
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, p)
+
+
+def _open_new_wav(path):
+    """wave writer on a file created EXCLUSIVELY ('xb'): two recordings started
+    in the same second must not silently overwrite each other. Returns (wf, fh);
+    close BOTH — wave does not close a file object it did not open itself."""
+    import wave as _wave
+    fh = open(path, "xb")
+    try:
+        w = _wave.open(fh, "wb")
+    except Exception:
+        fh.close()
+        raise
+    return w, fh
 
 
 MEETING_DIR_FALLBACK = None   # set once when Windows refuses writes to MEETING_DIR
@@ -1602,8 +1618,18 @@ def bind_combo_hotkey(name, on_down, on_up=None):
         except Exception:
             log.exception("combo press")
 
+    def _norm_mod(n):
+        # Windows sends "left ctrl" / "right shift" / "alt gr" for modifier events;
+        # a combo is written "ctrl"/"shift"/"alt" — compare the base name.
+        n = (n or "").lower()
+        for _p in ("left ", "right "):
+            if n.startswith(_p):
+                n = n[len(_p):]
+        return "alt" if n == "alt gr" else n
+
     def _release(e):
-        if st["down"] and (getattr(e, "name", None) == key or getattr(e, "name", None) in mods):
+        ev = _norm(getattr(e, "name", None))
+        if st["down"] and (ev == key or ev in mods):
             st["down"] = False
             if on_up:
                 try:
@@ -3346,14 +3372,24 @@ def main():
         if not ensure_stream():
             return False
         d = Path(_meeting_dir())
-        import wave as _wave
-        wav = d / f"meeting-{time.strftime('%Y%m%d-%H%M%S')}.wav"
-        wf = _wave.open(str(wav), "wb")
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        wav = wf = fh = None
+        for _n in range(1, 1000):
+            wav = d / f"meeting-{stamp}{'' if _n == 1 else f'-{_n}'}.wav"
+            try:
+                wf, fh = _open_new_wav(str(wav))     # 'xb': never overwrite another take
+                break
+            except FileExistsError:
+                continue
+        if wf is None:
+            log.error("Cannot create a unique meeting WAV name")
+            return False
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(int(mic_state.get("rate", SAMPLE_RATE)))
         q = queue.Queue()
-        meeting.update(active=True, wav=wf, path=wav, started=time.time(), q=q, error=None)
+        meeting.update(active=True, wav=wf, wav_fh=fh, path=wav, started=time.time(),
+                       q=q, error=None)
         wt = threading.Thread(target=_meeting_writer, args=(q, wf), daemon=True, name="meeting-writer")
         meeting["writer"] = wt
         wt.start()
@@ -3382,6 +3418,12 @@ def main():
             except Exception:
                 pass
             meeting["wav"] = None
+        if meeting.get("wav_fh") is not None:
+            try:
+                meeting["wav_fh"].close()      # wave does not close a file object it did not open
+            except Exception:
+                pass
+            meeting["wav_fh"] = None
         if meeting.get("error") is not None:
             log.error(f"Meeting recording write error: {meeting['error']}")
             _notify(T("Ошибка записи встречи: файл может быть неполным ({e})").format(e=meeting["error"]))
@@ -3413,6 +3455,7 @@ def main():
             return False
         pa, lb_s, mic_s, lb_wf, mic_wf = None, None, None, None, None
         q_lb = q_mic = lb_t = mic_t = None
+        lb_fh = mic_fh = None
         try:
             pa = pyaudio.PyAudio()
             wasapi = next((pa.get_host_api_info_by_index(i) for i in range(pa.get_host_api_count())
@@ -3442,10 +3485,22 @@ def main():
             lb_rate, lb_ch = int(lb_dev["defaultSampleRate"]), int(lb_dev["maxInputChannels"])
             mic_rate, mic_ch = int(mic_dev["defaultSampleRate"]), int(mic_dev["maxInputChannels"])
             d = Path(_meeting_dir())
-            import wave as _wave
-            base = d / f"online-{time.strftime('%Y%m%d-%H%M%S')}"
-            lb_wf = _wave.open(str(base) + "-system.wav", "wb")
-            mic_wf = _wave.open(str(base) + "-mic.wav", "wb")
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            base = lb_wf = mic_wf = lb_fh = mic_fh = None
+            for _n in range(1, 1000):
+                base = d / f"online-{stamp}{'' if _n == 1 else f'-{_n}'}"
+                try:
+                    lb_wf, lb_fh = _open_new_wav(str(base) + "-system.wav")
+                    mic_wf, mic_fh = _open_new_wav(str(base) + "-mic.wav")
+                    break
+                except FileExistsError:
+                    if lb_fh is not None:
+                        lb_wf.close()
+                        lb_fh.close()
+                    lb_wf = lb_fh = mic_wf = mic_fh = None
+                    continue
+            if mic_wf is None:
+                raise RuntimeError("could not create a unique online-meeting WAV name")
             for wf, rate in ((lb_wf, lb_rate), (mic_wf, mic_rate)):
                 wf.setnchannels(1)
                 wf.setsampwidth(2)
@@ -3537,6 +3592,12 @@ def main():
                         wf.close()
                     except Exception:
                         pass
+            for fh in (lb_fh, mic_fh):
+                if fh is not None:
+                    try:
+                        fh.close()
+                    except Exception:
+                        pass
             if pa is not None:
                 try:
                     pa.terminate()
@@ -3545,6 +3606,7 @@ def main():
             _notify(T("Не удалось начать онлайн-встречу: {e}").format(e=e))
             return False
         online.update(active=True, pa=pa, lb=lb_s, mic=mic_s, lb_wav=lb_wf, mic_wav=mic_wf,
+                      lb_fh=lb_fh, mic_fh=mic_fh,
                       lb_q=q_lb, mic_q=q_mic, lb_t=lb_t, mic_t=mic_t, error=None,
                       base=str(base), started=t0_wall)
         play_beep(880, 0.10)
@@ -3566,7 +3628,8 @@ def main():
                 except Exception:
                     pass
         # Streams are stopped (no more callbacks): sentinel -> join -> close WAV.
-        for qk, tk, wk in (("lb_q", "lb_t", "lb_wav"), ("mic_q", "mic_t", "mic_wav")):
+        for qk, tk, wk, fk in (("lb_q", "lb_t", "lb_wav", "lb_fh"),
+                               ("mic_q", "mic_t", "mic_wav", "mic_fh")):
             q = online.get(qk)
             online[qk] = None
             t = online.get(tk)
@@ -3586,6 +3649,13 @@ def main():
             if wf is not None:
                 try:
                     wf.close()
+                except Exception:
+                    pass
+            fh = online.get(fk)
+            online[fk] = None
+            if fh is not None:
+                try:
+                    fh.close()
                 except Exception:
                     pass
         pa = online.get("pa")
@@ -4146,7 +4216,17 @@ def main():
         except Exception:
             pass
 
-        def _bind(name, down, up=None):
+        combos = []
+        for _spec in (HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, MEETING_HOTKEY,
+                      ONLINE_HOTKEY, HELP_HOTKEY):
+            if _spec and "+" in _spec:
+                _parts = [x.strip().lower() for x in _spec.split("+") if x.strip()]
+                if len(_parts) >= 2:
+                    combos.append((_parts[:-1], _parts[-1]))
+
+        def _bind(name, down, up=None, once=False):
+            """once=True: only a real down->up->down transition fires — holding
+            F10 (auto-repeat) must not toggle start/stop/start."""
             if not name:
                 return
             if "+" in name:
@@ -4155,6 +4235,34 @@ def main():
                 except Exception as e:
                     log.error(f"Hotkey '{name}' not registered: {e}")
                 return
+            if once:
+                _st = {"held": False}
+                _d0, _u0 = down, up
+
+                def down(e=None, _s=_st, _f=_d0):
+                    if _s["held"]:
+                        return
+                    _s["held"] = True
+                    _f(e)
+
+                def up(e=None, _s=_st, _f=_u0):
+                    _s["held"] = False
+                    if _f:
+                        _f(e)
+            # a combo whose main key is this single key owns the press while its
+            # modifiers are held (F9 and Ctrl+F9 must not both fire)
+            _d1 = down
+
+            def _guarded(e=None, _d=_d1, _n=name):
+                try:
+                    if any(_k == _n and all(keyboard.is_pressed(m) for m in _mods)
+                           for _mods, _k in combos):
+                        return
+                except Exception:
+                    pass
+                _d(e)
+
+            down = _guarded
             try:
                 keyboard.on_press_key(name, down, suppress=False)
                 if up:
@@ -4164,13 +4272,13 @@ def main():
 
         _bind(HOTKEY, _safe_hotkey("ptt-press", on_press, log_each=False),
               _safe_hotkey("ptt-release", on_release))
-        _bind(CONTINUOUS_HOTKEY, _safe_hotkey("continuous", on_continuous))
+        _bind(CONTINUOUS_HOTKEY, _safe_hotkey("continuous", on_continuous), once=True)
         if LITE:
             return              # the Lite build is just the button
-        _bind(HISTORY_KEY, _safe_hotkey("history", on_history))
-        _bind(MEETING_HOTKEY, _safe_hotkey("meeting", on_meeting_toggle))
-        _bind(ONLINE_HOTKEY, _safe_hotkey("online", on_online_toggle))
-        _bind(HELP_HOTKEY, _safe_hotkey("help", on_help))
+        _bind(HISTORY_KEY, _safe_hotkey("history", on_history), once=True)
+        _bind(MEETING_HOTKEY, _safe_hotkey("meeting", on_meeting_toggle), once=True)
+        _bind(ONLINE_HOTKEY, _safe_hotkey("online", on_online_toggle), once=True)
+        _bind(HELP_HOTKEY, _safe_hotkey("help", on_help), once=True)
         for label, key in (("Meeting", MEETING_HOTKEY), ("Online meeting", ONLINE_HOTKEY),
                            ("Help", HELP_HOTKEY)):
             if key:
@@ -4214,6 +4322,12 @@ def main():
                 except Exception:
                     pass
             meeting["wav"] = None
+            if meeting.get("wav_fh") is not None:
+                try:
+                    meeting["wav_fh"].close()
+                except Exception:
+                    pass
+                meeting["wav_fh"] = None
             log.info(f"Meeting recording saved (transcription skipped on exit): {meeting['path']}")
         if online["active"]:
             _close_online()
@@ -4230,6 +4344,9 @@ def main():
     def _choose_hotkeys(icon, item):
         """Tray → Горячие клавиши…: pick new keys in a dialog, save them to the ini
         and rebind the hooks at once (no restart — the model stays loaded)."""
+        if recording["active"] or meeting["active"] or online["active"]:
+            _notify(T("Нельзя менять клавиши во время записи — остановите её сначала"))
+            return
         global HOTKEY, CONTINUOUS_HOTKEY, HISTORY_KEY, MEETING_HOTKEY, ONLINE_HOTKEY, HELP_HOTKEY
         try:
             keyboard.unhook_all()   # a key pressed in the dialog must not start a recording

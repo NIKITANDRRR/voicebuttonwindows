@@ -717,6 +717,35 @@ def test_meeting_and_online_wav_written_off_the_callback():
     assert ".writeframes(" not in cb
 
 
+def test_open_new_wav_never_overwrites():
+    import tempfile
+    import wave
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "meeting.wav"
+        wf, fh = vb._open_new_wav(str(p))
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(b"\x00\x00" * 10)
+        wf.close()
+        fh.close()
+        with wave.open(str(p), "rb") as w:
+            assert w.getnframes() == 10
+        try:
+            vb._open_new_wav(str(p))
+            assert False, "expected FileExistsError"
+        except FileExistsError:
+            pass
+
+
+def test_hotkey_repeat_guard_and_combo_names():
+    import inspect
+    assert "_norm_mod" in inspect.getsource(vb.bind_combo_hotkey)
+    msrc = inspect.getsource(vb.main)
+    assert "once=True" in msrc
+    assert "_open_new_wav(" in msrc
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
