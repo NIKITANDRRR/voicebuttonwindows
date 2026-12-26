@@ -1599,6 +1599,7 @@ def open_input_stream(dev, callback):
             attempts.append(dict(samplerate=rate, channels=ch, dtype=dtype))
     last_err = None
     for a in attempts:
+        s = None
         try:
             s = sd.InputStream(blocksize=int(a["samplerate"] * 0.1), device=dev,
                                callback=callback, **a)
@@ -1606,6 +1607,11 @@ def open_input_stream(dev, callback):
             return s, int(s.samplerate)
         except Exception as e:
             last_err = e
+            if s is not None:   # created but never started — do not leak the native stream
+                try:
+                    s.close()
+                except Exception:
+                    pass
     raise last_err or RuntimeError("no usable input format")
 
 
@@ -2842,6 +2848,7 @@ def main():
                               or (dev is not None and dev == mic_state.get("dev"))):
                 return True
             for rate in _rates_for(dev):
+                s = None
                 try:
                     s = sd.InputStream(
                         samplerate=int(rate),
@@ -2855,6 +2862,11 @@ def main():
                 except Exception as e:
                     last_err = e
                     log.warning(f"Mic open failed ({dev} @ {rate} Hz): {e}")
+                    if s is not None:   # created but never started: close it (WDM-KS is exclusive)
+                        try:
+                            s.close()
+                        except Exception:
+                            pass
                     continue
                 # success: replace the old stream
                 if cur is not None:

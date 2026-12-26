@@ -581,6 +581,39 @@ def test_get_vram_mb_is_cached():
     assert len(calls) == 2  # cached + forced
 
 
+def test_open_input_stream_closes_stream_when_start_fails():
+    import sys
+    import types
+    closed = []
+
+    class _S:
+        samplerate = 16000
+
+        def start(self):
+            raise RuntimeError("boom")
+
+        def close(self):
+            closed.append(1)
+
+    fake = types.ModuleType("sounddevice")
+    fake.InputStream = lambda **kw: _S()
+    fake.query_devices = lambda *a, **k: {"max_input_channels": 1, "default_samplerate": 16000}
+    orig = sys.modules.get("sounddevice")
+    sys.modules["sounddevice"] = fake
+    try:
+        try:
+            vb.open_input_stream(None, lambda *a: None)
+            assert False, "expected RuntimeError"
+        except RuntimeError:
+            pass
+    finally:
+        if orig is not None:
+            sys.modules["sounddevice"] = orig
+        else:
+            sys.modules.pop("sounddevice", None)
+    assert closed, "the created-but-not-started stream must be closed"
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:
