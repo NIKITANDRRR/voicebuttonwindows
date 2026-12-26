@@ -746,6 +746,42 @@ def test_hotkey_repeat_guard_and_combo_names():
     assert "_open_new_wav(" in msrc
 
 
+def test_capture_controller_owns_transitions():
+    import inspect
+    src = inspect.getsource(vb.main)
+    assert 'ctl = {"state": "IDLE", "shutting": False}' in src
+    assert 'ctl_q.put("ptt_down")' in src
+    assert 'def _ctl_worker' in src
+    assert 'capture-controller' in src
+    assert 'if ctl["shutting"]:' in src
+    # hotkey handlers must only enqueue — they never call the capture functions
+    h = src[src.index("def on_press"):src.index("def _history_paste")]
+    for fn in ("ensure_stream", "start_recording", "stop_and_transcribe", "start_meeting"):
+        assert fn not in h, fn
+
+
+def test_wait_for_parent_exit_noop_without_env():
+    import os
+    import time
+    saved = os.environ.pop("VOICEBUTTON_PARENT_PID", None)
+    try:
+        t0 = time.monotonic()
+        vb._wait_for_parent_exit(timeout_s=1.0)
+        assert time.monotonic() - t0 < 0.5
+    finally:
+        if saved is not None:
+            os.environ["VOICEBUTTON_PARENT_PID"] = saved
+
+
+def test_exit_drains_queues_and_blocks_new_commands():
+    import inspect
+    src = inspect.getsource(vb.main)
+    assert 'ctl["shutting"] = True' in src
+    assert "def _drain_queues" in src
+    assert "_drain_queues(3.0)" in src
+    assert 'env["VOICEBUTTON_PARENT_PID"] = str(os.getpid())' in src
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in [(k, v) for k, v in globals().items() if k.startswith("test_")]:

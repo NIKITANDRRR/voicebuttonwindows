@@ -149,6 +149,8 @@ _EN = {
         "Online meeting recording error: the file may be incomplete ({e})",
     "Нельзя менять клавиши во время записи — остановите её сначала":
         "Cannot change hotkeys during a recording — stop it first",
+    "Не удалось начать запись встречи: {e}":
+        "Could not start the meeting recording: {e}",
     "Страница релизов": "Releases page",
     "Папка расшифровок": "Transcripts folder",
     # hotkey dialog
@@ -2765,6 +2767,27 @@ def acquire_single_instance_lock():
     return kernel32.GetLastError() != ERROR_ALREADY_EXISTS
 
 
+def _wait_for_parent_exit(timeout_s=10.0):
+    """H22: a restarted instance must not test the single-instance mutex before
+    the old process (its parent) is really gone. _restart_app passes its pid in
+    VOICEBUTTON_PARENT_PID; wait for it to exit, then the mutex is free."""
+    pid = os.environ.get("VOICEBUTTON_PARENT_PID", "").strip()
+    if not pid.isdigit() or sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        SYNCHRONIZE = 0x00100000
+        h = k32.OpenProcess(SYNCHRONIZE, False, int(pid))
+        if h:
+            try:
+                k32.WaitForSingleObject(h, int(timeout_s * 1000))
+            finally:
+                k32.CloseHandle(h)
+    except Exception:
+        pass
+
+
 def main():
     global MODEL_SIZE
     import ctypes
@@ -2777,6 +2800,8 @@ def main():
 
     # One instance only: second launch notifies and exits (mutex lives for
     # the process lifetime, no cleanup needed)
+    if not dump_menu:
+        _wait_for_parent_exit()          # a restarted copy waits for its parent (H22)
     if not dump_menu and not acquire_single_instance_lock():
         import logging
         logging.basicConfig(level=logging.INFO)
@@ -2885,8 +2910,14 @@ def main():
 
     # ── State ───────────────────────────────────────────────
     recording = {"active": False, "frames": [], "lock": threading.Lock()}
-    # mode: "idle" | "ptt" (push-to-talk, waiting for release) | "continuous"
-    state = {"mode": "idle"}
+    # ── Capture controller (H5): ONE owner of the capture transitions ──────
+    # States: IDLE, OPENING, PTT, CONTINUOUS, MEETING, ONLINE, STOPPING.
+    # Hotkey / tray handlers only enqueue a command; _ctl_worker applies them
+    # one by one, so two "is it idle?" checks can never both pass, a dictation
+    # cannot start inside a meeting, and the keyboard hook thread never waits
+    # for the microphone (H11).
+    ctl = {"state": "IDLE", "shutting": False}
+    ctl_q = queue.Queue()
     paste_target = {"hwnd": 0}   # H15: window focused at release; paste checks it is still the same
     # Last N dictations: items (newest last), index = how far back HISTORY_KEY went
     history = {"items": [], "index": 0}
@@ -3211,8 +3242,14 @@ def main():
             recording["active"] = True
             recording["frames"] = []
         overlay["visible"] = True
-        play_beep(880, 0.10, "start")
-        set_tray(True, T("Идёт запись…"))
+        # H12: feedback (beep / tray icon) must never decide the transition —
+        # a failing icon update used to leave active=True while the state
+        # stayed idle, and the release key never stopped the recording.
+        try:
+            play_beep(880, 0.10, "start")
+            set_tray(True, T("Идёт запись…"))
+        except Exception:
+            log.warning("start feedback failed", exc_info=True)
         log.info("● Recording...")
 
     def stop_and_transcribe():
@@ -3222,18 +3259,16 @@ def main():
             frames = recording["frames"]     # detach: this audio belongs to this job
             recording["frames"] = []
             rate = int(mic_state.get("rate", SAMPLE_RATE))
+        _transcribe_q.put((frames, rate))    # hand the audio over FIRST (H12)
         overlay["visible"] = False
-        play_beep(440, 0.15, "stop")
+        try:
+            play_beep(440, 0.15, "stop")
+            set_tray(False, T("Идёт распознавание…"))
+        except Exception:
+            log.warning("stop feedback failed", exc_info=True)
         if not meeting["active"]:
             close_stream()  # release the mic immediately — other apps can use it
-        set_tray(False, T("Идёт распознавание…"))
         log.info("Transcribing...")
-
-        # NEVER transcribe inside the hotkey callback: a low-level keyboard
-        # hook that blocks for seconds freezes ALL keyboard input and the
-        # synthetic Ctrl+V gets lost/delayed — that is the "works every other
-        # time, the text just stays in the clipboard" report.
-        _transcribe_q.put((frames, rate))
 
     def _transcribe_worker(frames, rate):
         # An uncaught exception here only kills the worker, not the hook — but
@@ -3372,21 +3407,35 @@ def main():
         if not ensure_stream():
             return False
         d = Path(_meeting_dir())
-        stamp = time.strftime("%Y%m%d-%H%M%S")
         wav = wf = fh = None
-        for _n in range(1, 1000):
-            wav = d / f"meeting-{stamp}{'' if _n == 1 else f'-{_n}'}.wav"
+        try:
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            for _n in range(1, 1000):
+                wav = d / f"meeting-{stamp}{'' if _n == 1 else f'-{_n}'}.wav"
+                try:
+                    wf, fh = _open_new_wav(str(wav))     # 'xb': never overwrite another take
+                    break
+                except FileExistsError:
+                    continue
+            if wf is None:
+                raise RuntimeError("no free meeting WAV name")
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(int(mic_state.get("rate", SAMPLE_RATE)))
+        except Exception as e:
+            # H12: the mic is already open — roll it back, never stay half-started
+            log.error(f"Meeting start failed: {e}")
+            if fh is not None:
+                try:
+                    fh.close()
+                except Exception:
+                    pass
             try:
-                wf, fh = _open_new_wav(str(wav))     # 'xb': never overwrite another take
-                break
-            except FileExistsError:
-                continue
-        if wf is None:
-            log.error("Cannot create a unique meeting WAV name")
+                close_stream()
+            except Exception:
+                pass
+            _notify(T("Не удалось начать запись встречи: {e}").format(e=e))
             return False
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(int(mic_state.get("rate", SAMPLE_RATE)))
         q = queue.Queue()
         meeting.update(active=True, wav=wf, wav_fh=fh, path=wav, started=time.time(),
                        q=q, error=None)
@@ -3434,10 +3483,7 @@ def main():
         threading.Thread(target=_meeting_worker, daemon=True).start()
 
     def on_meeting_toggle(_icon=None, _item=None):
-        if meeting["active"]:
-            stop_meeting()
-        else:
-            start_meeting()
+        ctl_q.put("meeting_toggle")
 
     def start_online():
         """F2: record system sound + own mic as two tracks. Everything is opened
@@ -3680,10 +3726,7 @@ def main():
         threading.Thread(target=_online_worker, daemon=True).start()
 
     def on_online_toggle(_icon=None, _item=None):
-        if online["active"]:
-            stop_online()
-        else:
-            start_online()
+        ctl_q.put("online_toggle")
 
     def _online_worker():
         try:
@@ -4065,6 +4108,11 @@ def main():
             log.info("Ctrl+V sent (worker thread).")
         except Exception as e:
             log.error(f"keyboard Ctrl+V failed: {e}")
+            try:                       # H12: never leave a synthetic modifier down
+                keyboard.release("v")
+                keyboard.release("ctrl")
+            except Exception:
+                pass
             try:
                 import pyautogui
                 pyautogui.hotkey("ctrl", "v")
@@ -4081,43 +4129,22 @@ def main():
         _restore_clipboard(snap)
 
     # ── Hotkey handlers ─────────────────────────────────────
-    def on_press(event):
-        # Continuous mode → stop and transcribe
-        if state["mode"] == "continuous":
-            stop_and_transcribe()
-            state["mode"] = "idle"
-            return
+    # H5/H11: handlers only enqueue a command for the controller thread — the
+    # keyboard event thread never waits for the microphone, the clipboard or a
+    # menu rebuild.
+    def on_press(event=None):
+        ctl_q.put("ptt_down")
 
-        # Normal push-to-talk start (auto-repeat fires 'down' again while held —
-        # the state guard swallows it; log only the real press, not 18 lines/s)
-        if state["mode"] == "idle":
-            log.info("[hotkey] ptt-press")
-            if not ensure_stream():
-                return  # no mic at all — tray already says so
-            start_recording()
-            state["mode"] = "ptt"
+    def on_release(event=None):
+        ctl_q.put("ptt_up")
 
-    def on_release(event):
-        # Release = transcribe immediately (no double-press wait)
-        if state["mode"] != "ptt":
-            return
-        state["mode"] = "idle"
-        stop_and_transcribe()
+    def on_continuous(event=None):
+        ctl_q.put("cont_toggle")
 
-    def on_continuous(event):
-        # CONTINUOUS_HOTKEY toggles continuous: record until pressed again
-        if state["mode"] == "continuous":
-            stop_and_transcribe()
-            state["mode"] = "idle"
-        else:
-            if state["mode"] == "idle":
-                if not ensure_stream():
-                    return
-                start_recording()
-            state["mode"] = "continuous"
-            log.info("Continuous mode activated.")
+    def on_history(event=None):
+        ctl_q.put("history")
 
-    def on_history(event):
+    def _history_paste():
         # HISTORY_KEY re-pastes dictations; each further press goes one step back
         items = history["items"]
         if not items:
@@ -4177,6 +4204,136 @@ def main():
         tick()
         root.mainloop()
 
+    # ── Controller thread (H5): applies capture commands one by one ────────
+    def _ctl_stop_dictation():
+        ctl["state"] = "STOPPING"
+        try:
+            stop_and_transcribe()
+        finally:
+            ctl["state"] = "IDLE"
+
+    def _ctl_handle(cmd):
+        if ctl["shutting"]:
+            log.info(f"[ctl] {cmd} ignored — shutting down")
+            return
+        st = ctl["state"]
+        if cmd == "ptt_down":
+            if st == "CONTINUOUS":
+                log.info("[hotkey] ptt-press")
+                _ctl_stop_dictation()            # F9 during continuous = stop
+            elif st == "IDLE":
+                log.info("[hotkey] ptt-press")   # the release gate greps this line
+                ctl["state"] = "OPENING"
+                if not ensure_stream():
+                    ctl["state"] = "IDLE"
+                    return
+                start_recording()
+                ctl["state"] = "PTT"
+            elif st == "PTT":
+                pass                             # auto-repeat of a held F9
+            else:
+                log.info(f"[ctl] ptt ignored in state {st}")
+        elif cmd == "ptt_up":
+            if st == "PTT":
+                _ctl_stop_dictation()
+        elif cmd == "cont_toggle":
+            if st == "CONTINUOUS":
+                _ctl_stop_dictation()
+            elif st == "IDLE":
+                ctl["state"] = "OPENING"
+                if not ensure_stream():
+                    ctl["state"] = "IDLE"
+                    return
+                start_recording()
+                ctl["state"] = "CONTINUOUS"
+                log.info("Continuous mode activated.")
+            else:
+                log.info(f"[ctl] continuous toggle ignored in state {st}")
+        elif cmd == "meeting_toggle":
+            if st == "MEETING":
+                ctl["state"] = "STOPPING"
+                try:
+                    stop_meeting()
+                finally:
+                    ctl["state"] = "IDLE"
+            elif st == "IDLE":
+                ctl["state"] = "OPENING"
+                try:
+                    ok = start_meeting()
+                except Exception:
+                    ctl["state"] = "IDLE"
+                    raise
+                ctl["state"] = "MEETING" if ok else "IDLE"
+            else:
+                log.info(f"[ctl] meeting toggle ignored in state {st}")
+        elif cmd == "online_toggle":
+            if st == "ONLINE":
+                ctl["state"] = "STOPPING"
+                try:
+                    stop_online()
+                finally:
+                    ctl["state"] = "IDLE"
+            elif st == "IDLE":
+                ctl["state"] = "OPENING"
+                try:
+                    ok = start_online()
+                except Exception:
+                    ctl["state"] = "IDLE"
+                    raise
+                ctl["state"] = "ONLINE" if ok else "IDLE"
+            else:
+                log.info(f"[ctl] online toggle ignored in state {st}")
+        elif cmd == "history":
+            _history_paste()
+        else:
+            log.warning(f"[ctl] unknown command {cmd!r}")
+
+    def _ctl_recover():
+        """A transition blew up: get back to a consistent IDLE (H12)."""
+        try:
+            if recording["active"]:
+                with recording["lock"]:
+                    recording["active"] = False
+                    recording["frames"] = []
+                overlay["visible"] = False
+        except Exception:
+            pass
+        try:
+            if meeting["active"]:
+                stop_meeting()
+        except Exception:
+            log.exception("rollback: stop_meeting failed")
+        try:
+            if online["active"]:
+                _close_online()
+        except Exception:
+            log.exception("rollback: _close_online failed")
+        try:
+            if stream_ref.get("stream") is not None and not meeting["active"] and not online["active"]:
+                close_stream()
+        except Exception:
+            pass
+        ctl["state"] = "IDLE"
+        try:
+            set_tray(False, T("Ошибка (см. журнал)"))
+        except Exception:
+            pass
+
+    def _ctl_worker():
+        while True:
+            cmd = ctl_q.get()
+            try:
+                _ctl_handle(cmd)
+            except Exception:
+                log.exception(f"Controller command {cmd!r} failed")
+                try:
+                    _ctl_recover()
+                except Exception:
+                    log.exception("Controller recovery failed")
+                    ctl["state"] = "IDLE"
+            finally:
+                ctl_q.task_done()
+
     def _run_overlay():
         try:
             overlay_loop()
@@ -4188,6 +4345,7 @@ def main():
 
     threading.Thread(target=_transcribe_pump, daemon=True).start()
     threading.Thread(target=_paste_worker, daemon=True).start()
+    threading.Thread(target=_ctl_worker, daemon=True, name="capture-controller").start()
 
     # ── Mic opens on demand ─────────────────────────────────
     # Do NOT keep a stream open at startup: WDM-KS capture is exclusive and an
@@ -4298,8 +4456,19 @@ def main():
     # Find model cache path for info display
     cache_display = MODEL_CACHE_DIR or str(Path.home() / ".cache" / "huggingface" / "hub")
 
+    def _drain_queues(timeout_s=3.0):
+        """H22: paste and transcription run in daemon threads — give an in-flight
+        job a moment to finish (clipboard restore, Ctrl+V) before exiting."""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if (not getattr(paste_q, "unfinished_tasks", 0)
+                    and not getattr(_transcribe_q, "unfinished_tasks", 0)):
+                return
+            time.sleep(0.05)
+
     def on_exit(icon, item):
         log.info("Exiting...")
+        ctl["shutting"] = True          # H22: no new capture commands from now on
         try:
             s = stream_ref["stream"]
             if s is not None:
@@ -4332,6 +4501,7 @@ def main():
         if online["active"]:
             _close_online()
             log.info(f"Online meeting saved (transcription skipped on exit): {online['base']}")
+        _drain_queues(3.0)
         keyboard.unhook_all()
         icon.stop()
 
@@ -4390,6 +4560,7 @@ def main():
                 cmd = [sys.executable, os.path.abspath(__file__)]
                 app_dir = os.path.dirname(os.path.abspath(__file__))
             env = os.environ.copy()
+            env["VOICEBUTTON_PARENT_PID"] = str(os.getpid())   # H22: child waits for our exit
             # PyInstaller onefile passes _PYI_* variables (and often PATH/TCL_LIBRARY
             # entries inside the current _MEI temp dir) to the real Python child.
             # A restarted exe that inherits them reuses THIS process's _MEI; when we
