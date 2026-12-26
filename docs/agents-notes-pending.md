@@ -168,8 +168,16 @@ Build all three via `python build_releases.py` (patches MODEL_SIZE + ENGINE + LI
 
 Full review: `docs/reports/2026-12-25-astra-code-review.md`, findings H1–H32 in `docs/backlog/BACKLOG.md`.
 Stage 0 + H2 done in the branch (commits: H4 356e291, H6 a126543, H7 b184636, H10+H14 6b0ed40,
-H19 2c54cf7, H17+H23+H26 bf97608, H15 3925e1b, H2 f828a9f; tests 42/42). NOT merged into
-`features/longform`. Behaviour changes worth knowing:
+H19 2c54cf7, H17+H23+H26 bf97608, H15 3925e1b, H2 f828a9f, H1+H16 5208cd0, H3 0b1d7c7; tests 47/47).
+NOT merged into `features/longform`. Behaviour changes worth knowing:
+- Clipboard (H1+H16): ONE serialized paste worker (`paste_q` / `_paste_worker` / `_do_paste`);
+  full-format snapshot (`clipboard_snapshot` / `clipboard_restore_snapshot`) restored only while
+  `clipboard_seq()` is still ours; owner HWND `_clipboard_owner_hwnd()` for OpenClipboard
+  (was NULL); GlobalLock/SetClipboardData checked + GlobalFree for non-transferred HGLOBAL.
+- Meeting/online WAV (H3): the PortAudio callback only enqueues (`meeting["q"]`, pyaudio `q_lb`/
+  `q_mic`); writer threads (`_meeting_writer`, `_pump`) write the files; stop = sentinel None +
+  join + close; write errors -> `meeting["error"]` / `online["error"]` + balloon; callback
+  `status` is logged (throttled 30 s).
 - `paste_text(text, expect_hwnd=)`: the window focused at release (`paste_target["hwnd"]`) is
   checked before Ctrl+V; on mismatch the paste is skipped, the text stays in history (F8) and a
   balloon shows.
